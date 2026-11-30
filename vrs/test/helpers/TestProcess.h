@@ -48,6 +48,13 @@ class TestProcess {
     return start(arg, &sout);
   }
   bool start(const string& arg, bp::ipstream* sout = nullptr);
+  /// Run the process to completion, collecting both its standard and error outputs, logs included.
+  /// The outputs go through a temporary file: a pipe only ends once every process that holds it
+  /// exits, including any process the tool started and left running.
+  /// @param arg: the process' arguments.
+  /// @param outOutput: set to everything the process wrote to its standard and error outputs.
+  /// @return The process' exit status, or -1 if it couldn't be started.
+  int runCapturingAllOutput(const string& arg, string& outOutput);
 
   static string getJsonOutput(bp::ipstream& output);
 
@@ -56,6 +63,8 @@ class TestProcess {
  private:
   std::unique_ptr<bp::child> process;
   const char* processName_;
+
+  bool findCommand(string& outCommand) const;
 
   static bool looksLikeAFbCentOSServer();
 

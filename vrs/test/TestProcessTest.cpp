@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+#include <chrono>
+#include <string>
+
 #include <gtest/gtest.h>
 
 #include <vrs/test/helpers/TestProcess.h>
@@ -30,4 +33,23 @@ TEST(TestProcessTest, RunTestedTool) {
 
   EXPECT_TRUE(testedtool.start("1"));
   EXPECT_EQ(testedtool.runProcess(), 1);
+}
+
+TEST(TestProcessTest, RunCapturingAllOutput) {
+  TestedToolProcess testedtool;
+  std::string output;
+  EXPECT_EQ(testedtool.runCapturingAllOutput("3 print", output), 3);
+  EXPECT_NE(output.find("to stdout"), std::string::npos) << output;
+  EXPECT_NE(output.find("to stderr"), std::string::npos) << output;
+}
+
+TEST(TestProcessTest, RunCapturingAllOutputDoesNotWaitForProcessesTheToolStarted) {
+  TestedToolProcess testedtool;
+  std::string output;
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_EQ(testedtool.runCapturingAllOutput("0 print linger", output), 0);
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  EXPECT_LT(elapsed, std::chrono::seconds(20))
+      << std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() << " s";
+  EXPECT_NE(output.find("to stdout"), std::string::npos) << output;
 }

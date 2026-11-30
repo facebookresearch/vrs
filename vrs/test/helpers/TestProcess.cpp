@@ -16,6 +16,9 @@
 
 #include "TestProcess.h"
 
+#include <fstream>
+#include <iterator>
+
 #include <vrs/os/Platform.h>
 
 #if IS_VRS_FB_INTERNAL()
@@ -46,23 +49,48 @@ inline string trim(const string& line) {
   return vrs::helpers::trim(line, " \t\r\n");
 }
 
-bool TestProcess::start(const string& arg, bp::ipstream* sout) {
-  string path = string(processName_);
-  if (XR_VERIFY(findBinary(path))) {
-#if IS_VRS_FB_INTERNAL()
-    if (looksLikeAFbCentOSServer()) {
-      path = arvr::system_utils::os::getCurrentFBCodeLoader() + ' ' + path;
-    }
-#endif
-    if (sout != nullptr) {
-      process =
-          make_unique<bp::child>(path + ' ' + arg, bp::std_out > *sout, bp::std_err > bp::null);
-    } else {
-      process = make_unique<bp::child>(path + ' ' + arg);
-    }
-    return true;
+bool TestProcess::findCommand(string& outCommand) const {
+  outCommand = string(processName_);
+  if (!XR_VERIFY(findBinary(outCommand))) {
+    return false;
   }
-  return false;
+#if IS_VRS_FB_INTERNAL()
+  if (looksLikeAFbCentOSServer()) {
+    outCommand = arvr::system_utils::os::getCurrentFBCodeLoader() + ' ' + outCommand;
+  }
+#endif
+  return true;
+}
+
+bool TestProcess::start(const string& arg, bp::ipstream* sout) {
+  string command;
+  if (!findCommand(command)) {
+    return false;
+  }
+  if (sout != nullptr) {
+    process =
+        make_unique<bp::child>(command + ' ' + arg, bp::std_out > *sout, bp::std_err > bp::null);
+  } else {
+    process = make_unique<bp::child>(command + ' ' + arg);
+  }
+  return true;
+}
+
+int TestProcess::runCapturingAllOutput(const string& arg, string& outOutput) {
+  outOutput.clear();
+  string command;
+  if (!findCommand(command)) {
+    return -1;
+  }
+  const string outputPath =
+      os::getUniquePath(os::pathJoin(os::getTempFolder(), "test_process_output"));
+  process = make_unique<bp::child>(command + ' ' + arg, (bp::std_out & bp::std_err) > outputPath);
+  const int status = runProcess();
+  ifstream outputFile(outputPath, ios::binary);
+  outOutput.assign(istreambuf_iterator<char>(outputFile), istreambuf_iterator<char>());
+  outputFile.close();
+  os::remove(outputPath);
+  return status;
 }
 
 string TestProcess::getJsonOutput(bp::ipstream& output) {
