@@ -15,6 +15,7 @@
  */
 
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <sstream>
 
@@ -26,6 +27,7 @@
 #include <vrs/RecordFileReader.h>
 #include <vrs/os/Utils.h>
 #include <vrs/utils/Validation.h>
+#include <vrs/utils/cli/DataExtraction.h>
 
 #include <vrs/VrsCommand.h>
 #include <vrs/test/VrsProcess.h>
@@ -52,6 +54,11 @@ string checkVRSFile(const string& path, CheckType checkType = CheckType::Checksu
   VrsCommand command;
   command.filteredReader.setSource(path);
   return checkVRSFile(command, checkType);
+}
+
+void removeFolder(const string& folder) {
+  std::error_code error;
+  std::filesystem::remove_all(folder, error);
 }
 
 string mergeArgs(const vector<string>& args) {
@@ -93,6 +100,10 @@ string checkVRSFile(const vector<string>& args, CheckType checkType = CheckType:
   VrsCommand command;
   EXPECT_TRUE(parse(command, args));
   return checkVRSFile(command, checkType);
+}
+
+string getSampleFile() {
+  return os::pathJoin(getTestDataDir(), "VRS_Files/sample_file.vrs");
 }
 
 } // namespace
@@ -407,4 +418,25 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(badFileErrorTest)) {
   const string outputFile = os::getTempFolder() + "bad-file-!*:/";
   EXPECT_TRUE(vrs.start(kFirstFile + " -c " + outputFile));
   ASSERT_NE(vrs.runProcess(), 0);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioAfterWavCreationFailure)) {
+  const string folder = os::getUniquePath(os::getTempFolder() + "audio");
+  FilteredFileReader reader(getSampleFile());
+  ASSERT_EQ(reader.openFile({}), 0);
+  extractAudio(folder, reader);
+  const vector<string> wavFiles = os::listDir(folder);
+  ASSERT_FALSE(wavFiles.empty());
+  // Folders named like the WAV files make their creation fail.
+  const string blockedFolder = os::getUniquePath(os::getTempFolder() + "audio");
+  for (const string& wavFile : wavFiles) {
+    ASSERT_EQ(os::makeDirectories(os::pathJoin(blockedFolder, os::getFilename(wavFile))), 0);
+  }
+  // The audio records after a failed WAV file creation were written to the unopened file.
+  extractAudio(blockedFolder, reader);
+  for (const string& wavFile : wavFiles) {
+    EXPECT_TRUE(os::isDir(os::pathJoin(blockedFolder, os::getFilename(wavFile))));
+  }
+  removeFolder(folder);
+  removeFolder(blockedFolder);
 }

@@ -369,6 +369,9 @@ set<StreamId> DataExtractor::getStreams() const {
 
 DataExtractor::~DataExtractor() {
   completeOutput();
+  for (const auto& iter : extractors_) {
+    reader_.setStreamPlayer(iter.first, nullptr);
+  }
 }
 
 } // namespace vrs::utils

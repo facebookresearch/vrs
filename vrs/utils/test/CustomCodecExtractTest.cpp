@@ -225,6 +225,23 @@ TEST_F(CustomCodecExtractTest, ImageExtractorWritesPngOrEncodedBlob) {
   expectFiles(folder, folder);
 }
 
+TEST_F(CustomCodecExtractTest, DataExtractorDetachesItsPlayers) {
+  const string notAFolder = os::getUniquePath(os::pathJoin(os::getTempFolder(), "NotAFolder"));
+  ofstream(notAFolder) << "Not a folder.\n";
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(path_), 0);
+  {
+    DataExtractor extractor(reader, notAFolder);
+    for (StreamId id : reader.getStreams()) {
+      extractor.extract(id);
+    }
+    EXPECT_NE(extractor.createOutput(), 0);
+  }
+  // Players left attached would be freed by now: reading would use freed memory.
+  EXPECT_EQ(reader.readAllRecords(), 0);
+  os::remove(notAFolder);
+}
+
 TEST_F(CustomCodecExtractTest, ReadCustomCodecFrameReportsMissingDecoder) {
   const auto block = [](const char* codecName, size_t size) {
     return ContentBlock(

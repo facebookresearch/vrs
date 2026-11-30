@@ -173,6 +173,7 @@ bool iterateChecker(
   outNoError = true;
   if (!reader.timeRangeValid()) {
     cerr << "Time Range invalid: " << reader.getTimeConstraintDescription() << "\n";
+    reader.reader.clearStreamPlayers();
     outDuration = 0;
     return false;
   }
@@ -807,7 +808,10 @@ bool compareVRSfiles(
   size_t decodedCount = 0;
   double timeSpent = 0;
   double cpuTime = 0;
-  if (!iterateChecker(first, decodedCount, noError, &throttledWriter, timeSpent, cpuTime)) {
+  const bool rangeValid =
+      iterateChecker(first, decodedCount, noError, &throttledWriter, timeSpent, cpuTime);
+  second.reader.clearStreamPlayers();
+  if (!rangeValid) {
     return false;
   }
   if (!noError) {

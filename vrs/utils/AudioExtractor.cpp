@@ -181,7 +181,8 @@ bool AudioExtractor::onAudioRead(const CurrentRecord& record, size_t, const Cont
 
   vector<uint8_t>& audioBytes = audioBlock.getBuffer();
   const int64_t kMaxWavFileSize = 1LL << 32; // WAV can't handle files larger than 4 GiB.
-  if (!currentAudioContentBlockSpec_.isCompatibleWith(audioBlockSpec) ||
+  if (!currentWavFile_.isOpened() ||
+      !currentAudioContentBlockSpec_.isCompatibleWith(audioBlockSpec) ||
       currentWavFile_.getPos() + audioBytes.size() >= kMaxWavFileSize) {
     closeWavFile(currentWavFile_);
 
@@ -199,7 +200,9 @@ bool AudioExtractor::onAudioRead(const CurrentRecord& record, size_t, const Cont
          << static_cast<int>(audioBlockSpec.getBitsPerSample()) << " bits per sample, "
          << static_cast<int>(audioBlockSpec.getSampleFrameStride())
          << " bytes sample frame stride.\n";
-    VERIFY_SUCCESS(createWavFile(path, audioBlockSpec, currentWavFile_));
+    if (!VERIFY_SUCCESS(createWavFile(path, audioBlockSpec, currentWavFile_))) {
+      return false;
+    }
 
     currentAudioContentBlockSpec_ = audioBlockSpec;
     cumulativeOutputAudioFileCount_++;

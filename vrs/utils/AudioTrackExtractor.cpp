@@ -53,8 +53,9 @@ bool AudioTrackExtractor::stop(const string& reason) {
 }
 
 uint32_t AudioTrackExtractor::frameDifferenceWeight(int32_t frameDifference) {
-  // Amplify large frame differences by using ^4
-  return frameDifference * frameDifference * frameDifference * frameDifference;
+  // Amplify large frame differences by using ^4, in unsigned math, which wraps without overflowing
+  const auto difference = static_cast<uint32_t>(frameDifference);
+  return difference * difference * difference * difference;
 }
 
 bool AudioTrackExtractor::onAudioRead(
