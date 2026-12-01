@@ -76,11 +76,11 @@ struct VrsCommand {
   /// @return False if the parameter was not recognized (argn & outStatusCode were not changed).
   /// Returns true if the argument was recognized, which doesn't mean there was no error.
   /// If an argument error of any kind is found (invalid type, path to a file that's missing, etc),
-  /// then outStatusCode is set to a non-zero value, and parsing & execution should be aborted, and
+  /// then outStatusCode is set to kExitError, and parsing & execution should be aborted, and
   /// the only optional action to be taken is if showHelp was also set, in which case the tool's
   /// help should be shown.
   /// On the other hand, if the argument and possible sub-arguments were valid,
-  /// outStatusCode is unchanged (presumably, it's still set to EXIT_SUCCESS),
+  /// outStatusCode is unchanged (presumably, it's still set to kExitSuccess),
   /// and the next argument parameter to parse is at argn + 1.
   bool parseArgument(const string& appName, int& argn, int argc, char** argv, int& outStatusCode);
 

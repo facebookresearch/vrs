@@ -320,7 +320,7 @@ bool VrsCommand::parseArgument(
       targetPath = argv[argn];
     } else {
       cerr << appName << ": error. '--copy|-c' requires a destination path.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--raw-images") {
     extractImagesRaw = true;

@@ -30,6 +30,7 @@
 #include <vrs/os/Utils.h>
 #include <vrs/test/helpers/VRSTestsHelpers.h>
 #include <vrs/utils/Validation.h>
+#include <vrs/utils/cli/CliParsing.h>
 #include <vrs/utils/cli/DataExtraction.h>
 
 #include <vrs/VrsCommand.h>
@@ -75,7 +76,7 @@ string mergeArgs(const vector<string>& args) {
 
 bool parse(VrsCommand& command, const vector<string>& args) {
   int argn = 0;
-  int outStatusCode = EXIT_SUCCESS;
+  int outStatusCode = kExitSuccess;
   vector<char*> argvs;
   argvs.reserve(args.size() + 1);
   argvs.emplace_back(const_cast<char*>("vrs"));
@@ -90,10 +91,10 @@ bool parse(VrsCommand& command, const vector<string>& args) {
     if (!command.parseArgument(
             appName, argn, static_cast<int>(argvs.size()), argvs.data(), outStatusCode) &&
         !command.processUnrecognizedArgument(appName, argvs[argn])) {
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
-    EXPECT_EQ(outStatusCode, EXIT_SUCCESS);
-    if (outStatusCode != EXIT_SUCCESS) {
+    EXPECT_EQ(outStatusCode, kExitSuccess);
+    if (outStatusCode != kExitSuccess) {
       return false;
     }
   }
@@ -104,6 +105,12 @@ string checkVRSFile(const vector<string>& args, CheckType checkType = CheckType:
   VrsCommand command;
   EXPECT_TRUE(parse(command, args));
   return checkVRSFile(command, checkType);
+}
+
+int runVrs(const string& args) {
+  VrsProcess vrs;
+  EXPECT_TRUE(vrs.start(args));
+  return vrs.runProcess();
 }
 
 string getSampleFile() {
@@ -406,14 +413,14 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(syntaxErrorTest)) {
   VrsProcess vrs;
   const string kFirstFile = os::pathJoin(getTestDataDir(), "VRS_Files/simulated.vrs");
   EXPECT_TRUE(vrs.start(kFirstFile + " -not-a-command"));
-  ASSERT_NE(vrs.runProcess(), 0);
+  ASSERT_EQ(vrs.runProcess(), kExitError);
 }
 
 TEST_F(VrsAppTest, ANDROID_DISABLED(noErrorTest)) {
   VrsProcess vrs;
   const string kFirstFile = os::pathJoin(getTestDataDir(), "VRS_Files/not-a-file.vrs");
   EXPECT_TRUE(vrs.start(kFirstFile));
-  ASSERT_NE(vrs.runProcess(), 0);
+  ASSERT_EQ(vrs.runProcess(), kExitError);
 }
 
 TEST_F(VrsAppTest, ANDROID_DISABLED(badFileErrorTest)) {
@@ -531,4 +538,10 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(checkPrerollReadError)) {
   EXPECT_EQ(options.outIssueCount, 2);
   twoCorrupt.reader.closeFile();
   os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(badArgumentExitCode)) {
+  const string target = os::getTempFolder() + "badArgumentExitCode.vrs";
+  EXPECT_EQ(
+      runVrs("copy " + getSampleFile() + " --to " + target + " --chunk-size foo"), kExitError);
 }

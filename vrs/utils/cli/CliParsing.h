@@ -27,6 +27,13 @@ namespace vrs::utils {
 using std::string;
 using std::string_view;
 
+/// Exit status of the command line tools.
+inline constexpr int kExitSuccess = 0;
+/// Exit status when the files compared differ, or when a check found records it couldn't read.
+inline constexpr int kExitDifferences = 1;
+/// Exit status for any error: invalid arguments, a file that can't be opened, read or written...
+inline constexpr int kExitError = 2;
+
 /// Parse copy options for copy/merge/filter operations.
 /// --no-progress, --compression=<value>, --chunk-size <size>, --mt <n>
 /// @param appName: Name of the application binary for error messages
@@ -39,9 +46,9 @@ using std::string_view;
 /// @return False if arg was not recognized (argn & outStatusCode were not changed).
 /// Returns true if the argument was recognized, which doesn't mean there was no error.
 /// If an argument error of any kind is found (invalid type, path to a file that's missing, etc),
-/// then outStatusCode is set to a non-zero value, and parsing & execution should be aborted.
+/// then outStatusCode is set to kExitError, and parsing & execution should be aborted.
 /// On the other hand, if the argument and possible complement arguments were valid,
-/// outStatusCode is unchanged (presumably, it's still set to EXIT_SUCCESS),
+/// outStatusCode is unchanged (presumably, it's still set to kExitSuccess),
 /// and the next argument parameter to parse is at argn + 1.
 bool parseCopyOptions(
     string_view appName,
@@ -66,9 +73,9 @@ void printCopyOptionsHelp();
 /// @return False if arg was not recognized (argn & outStatusCode were not changed).
 /// Returns true if the argument was recognized, which doesn't mean there was no error.
 /// If an argument error of any kind is found (invalid type, path to a file that's missing, etc),
-/// then outStatusCode is set to a non-zero value, and parsing & execution should be aborted.
+/// then outStatusCode is set to kExitError, and parsing & execution should be aborted.
 /// On the other hand, if the argument and possible complement arguments were valid,
-/// outStatusCode is unchanged (presumably, it's still set to EXIT_SUCCESS),
+/// outStatusCode is unchanged (presumably, it's still set to kExitSuccess),
 /// and the next argument parameter to parse is at argn + 1.
 bool parseTagOverrideOptions(
     string_view appName,
@@ -95,9 +102,9 @@ void printTagOverrideOptionsHelp();
 /// @return False if arg was not recognized (argn & outStatusCode were not changed).
 /// Returns true if the argument was recognized, which doesn't mean there was no error.
 /// If an argument error of any kind is found (invalid type, path to a file that's missing, etc),
-/// then outStatusCode is set to a non-zero value, and parsing & execution should be aborted.
+/// then outStatusCode is set to kExitError, and parsing & execution should be aborted.
 /// On the other hand, if the argument and possible complement arguments were valid,
-/// outStatusCode is unchanged (presumably, it's still set to EXIT_SUCCESS),
+/// outStatusCode is unchanged (presumably, it's still set to kExitSuccess),
 /// and the next argument parameter to parse is at argn + 1.
 bool parseTimeAndStreamFilters(
     string_view appName,
@@ -123,9 +130,9 @@ void printTimeAndStreamFiltersHelp();
 /// @return False if arg was not recognized (argn & outStatusCode were not changed).
 /// Returns true if the argument was recognized, which doesn't mean there was no error.
 /// If an argument error of any kind is found (invalid type, path to a file that's missing, etc),
-/// then outStatusCode is set to a non-zero value, and parsing & execution should be aborted.
+/// then outStatusCode is set to kExitError, and parsing & execution should be aborted.
 /// On the other hand, if the argument and possible complement arguments were valid,
-/// outStatusCode is unchanged (presumably, it's still set to EXIT_SUCCESS),
+/// outStatusCode is unchanged (presumably, it's still set to kExitSuccess),
 /// and the next argument parameter to parse is at argn + 1.
 bool parseDecimationOptions(
     string_view appName,

@@ -56,7 +56,7 @@ bool parseCopyOptions(
       } else {
         cerr << appName << ": error. Invalid --compression argument value: '" << optionValue
              << "'.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     }
   } else if (arg == "--chunk-size") {
@@ -79,11 +79,11 @@ bool parseCopyOptions(
         copyOptions.maxChunkSizeMB = stoull(param) * factor;
       } catch (logic_error&) {
         cerr << appName << ": error. Invalid '--chunk-size' numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": '--chunk-size' <nb>[M|G]\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--mt") {
     if (++argn < argc) {
@@ -91,11 +91,11 @@ bool parseCopyOptions(
         copyOptions.compressionPoolSize = static_cast<unsigned>(stoul(argv[argn]));
       } catch (logic_error&) {
         cerr << appName << ": error. Invalid '--mt' numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": '--mt' requires a number of threads.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else {
     return false;
@@ -127,13 +127,13 @@ bool parseTagOverrideOptions(
       const string tagValue = string(argv[++argn]);
       if (tagName.empty()) {
         cerr << appName << ": error. '--file-tag' requires a real tag name.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       } else {
         copyOptions.getTagOverrider().fileTags[tagName] = tagValue;
       }
     } else {
       cerr << appName << ": error. '--file-tag' requires a tag name & a tag value.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--stream-tag") {
     if (argn + 3 < argc) {
@@ -141,13 +141,13 @@ bool parseTagOverrideOptions(
       StreamId id = StreamId::fromNumericName(streamId);
       if (!id.isValid()) {
         cerr << appName << ": error. '--stream-tag' invalid stream id '" << streamId << "'.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       } else {
         const string tagName = string(argv[++argn]);
         const string tagValue = string(argv[++argn]);
         if (tagName.empty()) {
           cerr << appName << ": error. '--stream-tag' requires a real tag name.\n";
-          outStatusCode = EXIT_FAILURE;
+          outStatusCode = kExitError;
         } else {
           copyOptions.getTagOverrider().streamTags[id][tagName] = tagValue;
         }
@@ -155,7 +155,7 @@ bool parseTagOverrideOptions(
     } else {
       cerr << appName
            << ": error. '--stream-tag' requires a stream id, a tag name & a tag value.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else {
     return false;
@@ -181,21 +181,21 @@ bool parseTimeAndStreamFilters(
     if (++argn < argc) {
       if (!filteredReader.afterConstraint(argv[argn])) {
         cerr << appName << ": error. Invalid '--after' numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--after' requires a numeric parameter.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--before") {
     if (++argn < argc) {
       if (!filteredReader.beforeConstraint(argv[argn])) {
         cerr << appName << ": error. Invalid '--before' numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--before' requires a numeric parameter.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--range") {
     if (argn + 2 < argc) {
@@ -203,11 +203,11 @@ bool parseTimeAndStreamFilters(
       string before = argv[++argn];
       if (!filteredReader.afterConstraint(after) || !filteredReader.beforeConstraint(before)) {
         cerr << appName << ": error. Invalid '--range' numeric value(s).\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--range' requires two numeric parameters.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--around") {
     if (argn + 2 < argc) {
@@ -218,11 +218,11 @@ bool parseTimeAndStreamFilters(
         filteredReader.filter.aroundTime = true;
       } catch (logic_error&) {
         cerr << appName << ": error. Invalid '--around' numeric value(s).\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--around' requires two numeric parameters.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "-" || arg == "+") {
     if (++argn < argc) {
@@ -235,11 +235,11 @@ bool parseTimeAndStreamFilters(
       }
       if (!valid) {
         cerr << appName << ": error. Invalid '" << arg << "' argument.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '" << arg << "' option requires a second argument.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "-1" || arg == "--first-records") {
     filteredReader.firstRecordsOnly = true;
@@ -300,11 +300,11 @@ bool parseDecimationOptions(
         getDecimatorParams(decimationParams).decimationIntervals.emplace_back(streamId, interval);
       } catch (logic_error&) {
         cerr << appName << ": error. Invalid --decimate numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--decimate' requires a stream id and a numeric parameter.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--bucket-interval") {
     if (++argn < argc) {
@@ -312,11 +312,11 @@ bool parseDecimationOptions(
         getDecimatorParams(decimationParams).bucketInterval = stod(argv[argn]);
       } catch (logic_error&) {
         cerr << appName << ": error. Invalid '--bucket-interval' numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--bucket-interval' requires a numeric parameter.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else if (arg == "--bucket-max-delta") {
     if (++argn < argc) {
@@ -324,11 +324,11 @@ bool parseDecimationOptions(
         getDecimatorParams(decimationParams).bucketMaxTimestampDelta = stod(argv[argn]);
       } catch (logic_error&) {
         cerr << appName << ": error. Invalid '--bucket-max-delta' numeric value.\n";
-        outStatusCode = EXIT_FAILURE;
+        outStatusCode = kExitError;
       }
     } else {
       cerr << appName << ": error. '--bucket-max-delta' requires a numeric parameter.\n";
-      outStatusCode = EXIT_FAILURE;
+      outStatusCode = kExitError;
     }
   } else {
     return false;

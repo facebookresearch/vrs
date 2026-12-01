@@ -22,9 +22,12 @@
 #endif
 
 #include <vrs/os/Utils.h>
+#include <vrs/utils/cli/CliParsing.h>
 
 using namespace std;
 using namespace vrs::cli;
+using vrs::utils::kExitError;
+using vrs::utils::kExitSuccess;
 
 int main(int argc, char** argv) {
 // Initialize with XPRS if included
@@ -36,28 +39,28 @@ int main(int argc, char** argv) {
   if (argc == 1) {
     printHelp(appName);
     printSamples(appName);
-    return EXIT_FAILURE;
+    return kExitError;
   }
   VrsCommand vrsCommand;
   if (!vrsCommand.parseCommand(appName, argv[1])) {
     printHelp(appName);
     printSamples(appName);
-    return EXIT_FAILURE;
+    return kExitError;
   }
-  int statusCode = EXIT_SUCCESS;
+  int statusCode = kExitSuccess;
   int argn = 1;
-  while (++argn < argc && statusCode == EXIT_SUCCESS) {
+  while (++argn < argc && statusCode == kExitSuccess) {
     string arg = argv[argn];
     if (!vrsCommand.parseArgument(appName, argn, argc, argv, statusCode) &&
         !vrsCommand.processUnrecognizedArgument(appName, arg)) {
-      statusCode = EXIT_FAILURE;
+      statusCode = kExitError;
     }
   }
   if (argc == 1 || vrsCommand.showHelp) {
     printHelp(appName);
     printSamples(appName);
-  } else if (statusCode == EXIT_SUCCESS) {
-    statusCode = vrsCommand.openVrsFile() ? vrsCommand.runCommands() : EXIT_FAILURE;
+  } else if (statusCode == kExitSuccess) {
+    statusCode = vrsCommand.openVrsFile() ? vrsCommand.runCommands() : kExitError;
   }
 
   return statusCode;
