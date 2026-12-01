@@ -44,7 +44,7 @@ TEST(ValidationTest, invalidTimeRangeClearsStreamPlayers) {
   CopyOptions options{false};
   // A stream player left attached would be freed by now: reading would use freed memory.
   for (CheckType checkType : {CheckType::Checksums, CheckType::Decode}) {
-    EXPECT_EQ(checkRecordsStatus(first, options, checkType), INVALID_RANGE);
+    EXPECT_EQ(checkRecords(first, options, checkType), INVALID_RANGE);
     EXPECT_EQ(first.reader.readRecord(firstRecord), 0);
   }
   EXPECT_EQ(compareVRSfiles(first, second, options), INVALID_RANGE);

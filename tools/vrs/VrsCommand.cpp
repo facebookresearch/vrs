@@ -92,7 +92,7 @@ int printCheckRecords(
     FilteredFileReader& filteredReader,
     const CopyOptions& copyOptions,
     CheckType checkType) {
-  int status = checkRecordsStatus(filteredReader, copyOptions, checkType);
+  int status = checkRecords(filteredReader, copyOptions, checkType);
   fmt::print("{}\n", copyOptions.outResultText);
   return status;
 }

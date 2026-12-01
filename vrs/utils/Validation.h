@@ -38,13 +38,7 @@ enum class CheckType { None, Check, Checksum, ChecksumVerbatim, Checksums, HexDu
 /// Otherwise, a non-zero status: NO_FILE_OPEN, INVALID_RANGE if the time constraints are invalid
 /// (nothing was checked), or for the checksum and dump check types, which need every record, the
 /// first read error.
-int checkRecordsStatus(
-    FilteredFileReader& filteredReader,
-    const CopyOptions& copyOptions,
-    CheckType checkType);
-/// Temporary: removed once the callers outside VRS have moved to checkRecordsStatus(), which then
-/// takes this name.
-string checkRecords(
+int checkRecords(
     FilteredFileReader& filteredReader,
     const CopyOptions& copyOptions,
     CheckType checkType);
@@ -58,8 +52,6 @@ string recordsChecksum(const string& path, bool showProgress);
 /// Sets copyOptions.outResultText to the checksum, or an error description.
 /// @return 0 on success, or the open or read error.
 int verbatimChecksum(const string& path, const CopyOptions& copyOptions);
-/// Temporary: removed once the callers outside VRS have moved to the signature above.
-string verbatimChecksum(const string& path, bool showProgress);
 
 enum class CompareType { None, Compare, CompareVerbatim, COUNT };
 

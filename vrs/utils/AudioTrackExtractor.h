@@ -114,7 +114,5 @@ int extractAudioTrack(
     FilteredFileReader& filteredReader,
     const string& wavFilePath,
     const CopyOptions& copyOptions);
-/// Temporary: removed once the callers outside VRS have moved to the signature above.
-string extractAudioTrack(FilteredFileReader& filteredReader, const string& wavFilePath);
 
 } // namespace vrs::utils

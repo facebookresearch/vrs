@@ -388,7 +388,7 @@ int decodeValidation(FilteredFileReader& filteredReader, const CopyOptions& copy
 
 namespace vrs::utils {
 
-int checkRecordsStatus(
+int checkRecords(
     FilteredFileReader& filteredReader,
     const CopyOptions& copyOptions,
     CheckType checkType) {
@@ -521,14 +521,6 @@ int checkRecordsStatus(
   return checkType == CheckType::Check ? SUCCESS : readErrors.first;
 }
 
-string checkRecords(
-    FilteredFileReader& filteredReader,
-    const CopyOptions& copyOptions,
-    CheckType checkType) {
-  checkRecordsStatus(filteredReader, copyOptions, checkType);
-  return copyOptions.outResultText;
-}
-
 string recordsChecksum(const string& path, bool showProgress) {
   FilteredFileReader reader(path);
   int status = reader.openFile();
@@ -536,7 +528,7 @@ string recordsChecksum(const string& path, bool showProgress) {
     return fmt::format("Error {}: {}", status, errorCodeToMessage(status));
   }
   CopyOptions copyOptions(showProgress);
-  checkRecordsStatus(reader, copyOptions, CheckType::Checksum);
+  checkRecords(reader, copyOptions, CheckType::Checksum);
   return copyOptions.outResultText;
 }
 
@@ -569,12 +561,6 @@ int verbatimChecksum(const string& path, const CopyOptions& copyOptions) {
   cout << kReset;
   copyOptions.outResultText = digester.digestToString();
   return SUCCESS;
-}
-
-string verbatimChecksum(const string& path, bool showProgress) {
-  const CopyOptions copyOptions(showProgress);
-  verbatimChecksum(path, copyOptions);
-  return copyOptions.outResultText;
 }
 
 static void buildIdMap(

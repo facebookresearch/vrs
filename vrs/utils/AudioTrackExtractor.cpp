@@ -321,10 +321,4 @@ int extractAudioTrack(
   return readStatus != 0 ? readStatus : writeStatus;
 }
 
-string extractAudioTrack(FilteredFileReader& filteredReader, const string& wavFilePath) {
-  const CopyOptions copyOptions;
-  extractAudioTrack(filteredReader, wavFilePath, copyOptions);
-  return copyOptions.outResultText;
-}
-
 } // namespace vrs::utils
