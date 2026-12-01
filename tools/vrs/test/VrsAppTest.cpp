@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <sstream>
 #include <vector>
@@ -428,7 +429,7 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(badFileErrorTest)) {
   const string kFirstFile = os::pathJoin(getTestDataDir(), "VRS_Files/simulated.vrs");
   const string outputFile = os::getTempFolder() + "bad-file-!*:/";
   EXPECT_TRUE(vrs.start(kFirstFile + " -c " + outputFile));
-  ASSERT_NE(vrs.runProcess(), 0);
+  ASSERT_EQ(vrs.runProcess(), kExitError);
 }
 
 TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioAfterWavCreationFailure)) {
@@ -540,8 +541,62 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(checkPrerollReadError)) {
   os::remove(corruptFile);
 }
 
+TEST_F(VrsAppTest, ANDROID_DISABLED(copyFailureExitCode)) {
+  const string target = "nosuchhandler:" + os::getTempFolder() + "copyFailureExitCode.vrs";
+  EXPECT_EQ(runVrs("copy " + getSampleFile() + " --to " + target + " --no-progress"), kExitError);
+}
+
 TEST_F(VrsAppTest, ANDROID_DISABLED(badArgumentExitCode)) {
   const string target = os::getTempFolder() + "badArgumentExitCode.vrs";
   EXPECT_EQ(
       runVrs("copy " + getSampleFile() + " --to " + target + " --chunk-size foo"), kExitError);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(compareSameFileExitCode)) {
+  EXPECT_EQ(
+      runVrs("compare " + getSampleFile() + " " + getSampleFile() + " --no-progress"),
+      kExitSuccess);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(compareDifferentFilesExitCode)) {
+  const string otherFile = os::pathJoin(getTestDataDir(), "VRS_Files/simulated.vrs");
+  EXPECT_EQ(
+      runVrs("compare " + getSampleFile() + " " + otherFile + " --no-progress"), kExitDifferences);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(compareOtherFileNotVrsExitCode)) {
+  const string textFile = os::getUniquePath(os::getTempFolder() + "not_vrs") + ".txt";
+  ofstream(textFile) << "Not a VRS file.\n";
+  EXPECT_EQ(runVrs("compare " + getSampleFile() + " " + textFile + " --no-progress"), kExitError);
+  os::remove(textFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(compareReadErrorExitCode)) {
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), Record::Type::DATA);
+  ASSERT_FALSE(corruptFile.empty());
+  EXPECT_EQ(
+      runVrs("compare " + getSampleFile() + " " + corruptFile + " --no-progress"), kExitError);
+  os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(checkCorruptFileExitCode)) {
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), Record::Type::DATA);
+  ASSERT_FALSE(corruptFile.empty());
+  EXPECT_EQ(runVrs("check " + corruptFile + " --no-progress"), kExitDifferences);
+  EXPECT_EQ(runVrs("decode " + corruptFile + " --no-progress"), kExitDifferences);
+  EXPECT_EQ(runVrs("checksum " + corruptFile + " --no-progress"), kExitError);
+  EXPECT_EQ(runVrs("check " + getSampleFile() + " --no-progress"), kExitSuccess);
+  os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(checkInvalidTimeRangeExitCode)) {
+  EXPECT_EQ(
+      runVrs("check " + getSampleFile() + " --after 10 --before 5 --no-progress"), kExitError);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioBadFolderExitCode)) {
+  const string notAFolder = os::getUniquePath(os::getTempFolder() + "not_a_folder") + ".txt";
+  ofstream(notAFolder) << "Not a folder.\n";
+  EXPECT_EQ(runVrs("extract-audio " + getSampleFile() + " --to " + notAFolder), kExitError);
+  os::remove(notAFolder);
 }

@@ -656,3 +656,11 @@ vrs debug file.vrs
 ```
 
 This option is mostly meant for the VRS file format maintainers, and we mention it here for completeness.
+
+## Exit Status
+
+`vrs` exits with:
+
+- `0` when the command succeeded.
+- `1` when the files compared with `compare` or `compare-verbatim` differ, or when `check` or `decode` found records that couldn't be read or decoded.
+- `2` for any error: invalid arguments, a file that can't be opened, read or written, or a copy, checksum or extraction that failed.

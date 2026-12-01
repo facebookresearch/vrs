@@ -34,6 +34,19 @@ inline constexpr int kExitDifferences = 1;
 /// Exit status for any error: invalid arguments, a file that can't be opened, read or written...
 inline constexpr int kExitError = 2;
 
+/// Convert the outcome of a command to an exit status.
+/// @param status: VRS status of the command, 0 meaning success.
+/// @param differencesFound: true if the command found differences, or a check failed.
+/// @return kExitError if status isn't 0, else kExitDifferences or kExitSuccess.
+inline int toExitStatus(int status, bool differencesFound) {
+  if (status != 0) {
+    return kExitError;
+  }
+  return differencesFound ? kExitDifferences : kExitSuccess;
+}
+/// Print the exit status convention, for the tools' help.
+void printExitStatusHelp();
+
 /// Parse copy options for copy/merge/filter operations.
 /// --no-progress, --compression=<value>, --chunk-size <size>, --mt <n>
 /// @param appName: Name of the application binary for error messages

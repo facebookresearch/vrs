@@ -345,4 +345,11 @@ void printDecimationOptionsHelp() {
          "    Outputs one records per stream per bucket. Skips records with timestamps exceeding max-delta.\n";
 }
 
+void printExitStatusHelp() {
+  cout
+      << "  0: Success.\n"
+         "  1: The files compared differ, or records failed to read or decode (check, decode).\n"
+         "  2: Error, such as invalid arguments, or a file that can't be opened, read or written.\n";
+}
+
 } // namespace vrs::utils

@@ -220,6 +220,10 @@ void printHelp(const string& appName) {
   cout << "\n"
           "Tag Override Options:\n";
   printTagOverrideOptionsHelp();
+
+  cout << "\n"
+          "Exit Status:\n";
+  printExitStatusHelp();
 }
 
 #define SP(x) "  " << appName << " " x "\n"
@@ -441,7 +445,8 @@ void VrsCommand::applyFilters(FilteredFileReader& reader) {
 }
 
 int VrsCommand::runCommands() {
-  int statusCode = EXIT_SUCCESS;
+  int statusCode = SUCCESS;
+  bool differencesFound = false;
   applyFilters(filteredReader);
 
   const auto& cmdSpec = getCommandSpec(cmd);
@@ -459,7 +464,7 @@ int VrsCommand::runCommands() {
       break;
     case Command::FixIndex:
       if (!openOtherVrsFiles(cmdSpec.fileDetails)) {
-        statusCode = EXIT_FAILURE;
+        statusCode = FAILURE;
       }
       break;
     case Command::Copy:
@@ -471,41 +476,58 @@ int VrsCommand::runCommands() {
       statusCode = doCopyMerge();
       break;
     case Command::Check:
-      printCheckRecords(filteredReader, copyOptions, CheckType::Check);
+      statusCode = printCheckRecords(filteredReader, copyOptions, CheckType::Check);
+      differencesFound = copyOptions.outIssueCount > 0;
       break;
     case Command::Decode:
-      printCheckRecords(filteredReader, copyOptions, CheckType::Decode);
+      statusCode = printCheckRecords(filteredReader, copyOptions, CheckType::Decode);
+      differencesFound = copyOptions.outIssueCount > 0;
       break;
     case Command::Checksum:
-      printCheckRecords(filteredReader, copyOptions, CheckType::Checksum);
+      statusCode = printCheckRecords(filteredReader, copyOptions, CheckType::Checksum);
       break;
     case Command::Checksums:
-      printCheckRecords(filteredReader, copyOptions, CheckType::Checksums);
+      statusCode = printCheckRecords(filteredReader, copyOptions, CheckType::Checksums);
       break;
     case Command::Hexdump:
       copyOptions.showProgress = false;
-      printCheckRecords(filteredReader, copyOptions, CheckType::HexDump);
+      statusCode = printCheckRecords(filteredReader, copyOptions, CheckType::HexDump);
       break;
     case Command::ChecksumVerbatim:
-      verbatimChecksum(filteredReader.getPathOrUri(), copyOptions);
+      statusCode = verbatimChecksum(filteredReader.getPathOrUri(), copyOptions);
       cout << copyOptions.outResultText << "\n";
       break;
     case Command::Compare:
       for (auto& otherFile : otherFilteredReaders) {
         cout << "Comparing with ";
-        if (openOtherVrsFile(otherFile, cmdSpec.fileDetails)) {
-          const bool areSame = compareVRSfiles(filteredReader, otherFile, copyOptions) == 0 &&
-              copyOptions.outIssueCount == 0;
+        if (!openOtherVrsFile(otherFile, cmdSpec.fileDetails)) {
+          statusCode = (statusCode != 0) ? statusCode : FAILURE;
+          continue;
+        }
+        int compareStatus = compareVRSfiles(filteredReader, otherFile, copyOptions);
+        if (compareStatus != 0) {
+          cerr << "Error: could not compare the files: " << errorCodeToMessage(compareStatus)
+               << "\n";
+          statusCode = (statusCode != 0) ? statusCode : compareStatus;
+        } else {
+          const bool areSame = copyOptions.outIssueCount == 0;
           cout << (areSame ? "Files are equivalent." : "Files differ.") << "\n";
+          differencesFound = differencesFound || !areSame;
         }
       }
       break;
     case Command::CompareVerbatim:
       for (auto& otherFile : otherFilteredReaders) {
-        const bool areSame =
-            compareVerbatim(filteredReader.spec, otherFile.spec, copyOptions) == 0 &&
-            copyOptions.outIssueCount == 0;
-        cout << (areSame ? "Files are identical." : "Files differ.") << "\n";
+        int compareStatus = compareVerbatim(filteredReader.spec, otherFile.spec, copyOptions);
+        if (compareStatus != 0) {
+          cerr << "Error: could not compare the files: " << errorCodeToMessage(compareStatus)
+               << "\n";
+          statusCode = (statusCode != 0) ? statusCode : compareStatus;
+        } else {
+          const bool areSame = copyOptions.outIssueCount == 0;
+          cout << (areSame ? "Files are identical." : "Files differ.") << "\n";
+          differencesFound = differencesFound || !areSame;
+        }
       }
       break;
     case Command::Debug: {
@@ -514,7 +536,7 @@ int VrsCommand::runCommands() {
       unique_ptr<FileHandler> file;
       if (RecordFileReader::vrsFilePathToFileSpec(filteredReader.getPathOrUri(), spec) != 0 ||
           !(file = FileHandler::makeOpen(spec)) || !FileFormat::printVRSFileInternals(file)) {
-        statusCode = EXIT_FAILURE;
+        statusCode = FAILURE;
       }
     } break;
     case Command::PrintRecordFormats:
@@ -544,10 +566,10 @@ int VrsCommand::runCommands() {
       extractImages(targetPath.empty() ? "." : targetPath, filteredReader, extractImagesRaw);
       break;
     case Command::ExtractAudio:
-      extractAudio(targetPath.empty() ? "." : targetPath, filteredReader);
+      statusCode = extractAudio(targetPath.empty() ? "." : targetPath, filteredReader);
       break;
     case Command::ExtractAll:
-      extractAll(targetPath.empty() ? "." : targetPath, filteredReader);
+      statusCode = extractAll(targetPath.empty() ? "." : targetPath, filteredReader);
       break;
     case Command::JsonDescription:
       cout << RecordFileInfo::jsonOverview(
@@ -571,7 +593,7 @@ int VrsCommand::runCommands() {
       break;
   }
 
-  return statusCode;
+  return toExitStatus(statusCode, differencesFound);
 }
 
 int VrsCommand::doCopyMerge() {
@@ -579,7 +601,7 @@ int VrsCommand::doCopyMerge() {
   if (targetPath.empty()) {
     fmt::print(
         stderr, "Error: Need a local path to do {} operation.\n", CommandConverter::toString(cmd));
-    return EXIT_FAILURE;
+    return FAILURE;
   }
   double timeBefore = os::getTimestampSec();
   string commandName = otherFilteredReaders.empty() ? "Copy" : "Merge";
@@ -588,7 +610,7 @@ int VrsCommand::doCopyMerge() {
   } else {
     // Apply the filters to the other sources after opening them
     if (!openOtherVrsFiles(kCopyOpsDetails)) {
-      return EXIT_FAILURE;
+      return FAILURE;
     }
     statusCode = filterMerge(filteredReader, otherFilteredReaders, targetPath, copyOptions);
   }
@@ -633,7 +655,7 @@ int VrsCommand::doCopyMerge() {
       } else {
         cerr << "Error: could not open copied file '" << filteredReader.getPathOrUri()
              << "', error #" << error << ": " << errorCodeToMessage(error) << "\n";
-        statusCode = EXIT_FAILURE;
+        statusCode = error;
       }
     }
   }

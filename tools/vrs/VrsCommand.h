@@ -108,13 +108,12 @@ struct VrsCommand {
   /// Apply the recorded filters
   void applyFilters(utils::FilteredFileReader& filteredReader);
   /// Run the commands requested using the member variables below
-  /// @return 0, if no error should be signaled back to the caller of the tool,
-  /// or some non-zero value if an error should be signaled.
-  /// Note that the actual error value returned may or may not be meaningful,
-  /// as it might be the system's default EXIT_FAILURE code.
+  /// @return The tool's exit status: kExitSuccess, kExitDifferences if files differ or a check
+  /// failed, or kExitError (see vrs/utils/cli/CliParsing.h).
   int runCommands();
 
   /// Perform Copy, Merge operation
+  /// @return A VRS status, 0 meaning success.
   int doCopyMerge();
 
   static bool isRemoteFileSystem(const string& path);
