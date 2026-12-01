@@ -95,6 +95,13 @@ class VRS_API RecordReader {
     return fileError_;
   }
 
+  /// Get the first error that prevented reading the current record's data, if any: a file error,
+  /// a decompression failure, or a read past the end of the record's data.
+  /// @return 0 if no such error happened since init().
+  int getReadError() const {
+    return readError_;
+  }
+
   /// Tell if/how the record was compressed.
   /// @return The compression type.
   [[nodiscard]] virtual CompressionType getCompressionType() const = 0;
@@ -105,10 +112,20 @@ class VRS_API RecordReader {
   }
 
  protected:
+  /// Remember the first error that prevented reading the current record's data.
+  /// @return The error, for the caller to return.
+  int setReadError(int error) {
+    if (readError_ == 0) {
+      readError_ = error;
+    }
+    return error;
+  }
+
   FileHandler* file_;
   uint32_t remainingDiskBytes_;
   uint32_t remainingUncompressedSize_;
   int fileError_{};
+  int readError_{};
 };
 
 /// \brief RecordReader specialized to read uncompressed records. For VRS internal usage only.

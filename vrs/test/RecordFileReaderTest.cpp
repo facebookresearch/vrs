@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #include <TestDataDir/TestDataDir.h>
@@ -21,6 +24,7 @@
 #include <vrs/DiskFile.h>
 #include <vrs/ErrorCode.h>
 #include <vrs/RecordFileReader.h>
+#include <vrs/RecordReaders.h>
 #include <vrs/os/Utils.h>
 
 using namespace std;
@@ -120,6 +124,50 @@ OpenedFile openFile(
 }
 
 } // namespace
+
+TEST(RecordFileReaderTest, readPastTheRecordIsAReadError) {
+  const string path = os::getUniquePath(os::getTempFolder() + "RecordReader") + ".bin";
+  ASSERT_EQ(DiskFile::writeTextFile(path, "12345678"), 0);
+  {
+    DiskFile file;
+    ASSERT_EQ(file.open(path), 0);
+    UncompressedRecordReader uncompressedReader;
+    RecordReader& reader = uncompressedReader;
+    reader.init(file, 4, 4);
+    vector<uint8_t> buffer(8);
+    EXPECT_EQ(reader.read(buffer.data(), buffer.size()), NOT_ENOUGH_DATA);
+    EXPECT_EQ(reader.getReadError(), NOT_ENOUGH_DATA);
+    EXPECT_EQ(reader.getFileError(), 0);
+    ASSERT_EQ(file.setPos(6), 0);
+    EXPECT_NE(reader.read(buffer.data(), 4), 0);
+    EXPECT_EQ(reader.getFileError(), DISKFILE_NOT_ENOUGH_DATA);
+    EXPECT_EQ(reader.getReadError(), NOT_ENOUGH_DATA);
+    ASSERT_EQ(file.setPos(0), 0);
+    reader.init(file, 4, 4);
+    EXPECT_EQ(reader.read(buffer.data(), 4), 0);
+    EXPECT_EQ(reader.getReadError(), 0);
+  }
+  os::remove(path);
+}
+
+TEST(RecordFileReaderTest, decompressionFailureIsAReadError) {
+  const string path = os::getUniquePath(os::getTempFolder() + "RecordReader") + ".bin";
+  ASSERT_EQ(DiskFile::writeTextFile(path, "this is not zstd compressed data"), 0);
+  {
+    DiskFile file;
+    ASSERT_EQ(file.open(path), 0);
+    CompressedRecordReader compressedReader;
+    RecordReader& reader = compressedReader;
+    compressedReader.initCompressionType(CompressionType::Zstd);
+    reader.init(file, static_cast<uint32_t>(file.getTotalSize()), 64);
+    vector<uint8_t> buffer(64);
+    EXPECT_NE(reader.read(buffer.data(), buffer.size()), 0);
+    EXPECT_NE(reader.getReadError(), 0);
+    EXPECT_EQ(reader.getFileError(), 0);
+    reader.finish();
+  }
+  os::remove(path);
+}
 
 TEST(RecordFileReaderTest, localOpenDeclaresNothing) {
   OpenedFile opened = openFile("sample_file.vrs", /* remote */ false);

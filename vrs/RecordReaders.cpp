@@ -44,6 +44,7 @@ RecordReader* RecordReader::init(FileHandler& file, uint32_t diskSize, uint32_t 
   remainingDiskBytes_ = diskSize;
   remainingUncompressedSize_ = expandedSize;
   fileError_ = 0;
+  readError_ = 0;
   return this;
 }
 
@@ -59,11 +60,14 @@ int UncompressedRecordReader::read(DataReference& destination, uint32_t& outRead
         "Tried to read {} bytes when at most {} are available.",
         destination.getSize(),
         remainingUncompressedSize_);
-    return NOT_ENOUGH_DATA;
+    return setReadError(NOT_ENOUGH_DATA);
   }
   int error = destination.readFrom(*file_, outReadSize);
-  if (error != 0 && fileError_ == 0) {
-    fileError_ = error;
+  if (error != 0) {
+    if (fileError_ == 0) {
+      fileError_ = error;
+    }
+    setReadError(error);
   }
   remainingDiskBytes_ -= outReadSize;
   remainingUncompressedSize_ -= outReadSize;
@@ -86,7 +90,7 @@ int CompressedRecordReader::read(DataReference& destination, uint32_t& outReadSi
         "Tried to read {} bytes when at most {} are available.",
         destination.getSize(),
         remainingUncompressedSize_);
-    return NOT_ENOUGH_DATA;
+    return setReadError(NOT_ENOUGH_DATA);
   }
   if (destination.getDataPtr1() != nullptr && destination.getDataSize1() > 0) {
     IF_ERROR_LOG_AND_RETURN(read(
@@ -126,7 +130,7 @@ int CompressedRecordReader::read(
         if (fileError_ == 0) {
           fileError_ = error;
         }
-        return error;
+        return setReadError(error);
       }
       uint32_t readSize = static_cast<uint32_t>(file_->getLastRWSize());
       if (!XR_VERIFY(remainingDiskBytes_ >= readSize)) {
@@ -140,11 +144,11 @@ int CompressedRecordReader::read(
         reinterpret_cast<uint8_t*>(dest) + outReadSize, destSize - outReadSize, decompressedSize);
     outReadSize += decompressedSize;
     remainingUncompressedSize_ -= decompressedSize;
-    if (error != 0) {
-      return error;
+    if (error == 0 && !readData && decompressedSize == 0) {
+      error = NOT_ENOUGH_DATA;
     }
-    if (!readData && decompressedSize == 0) {
-      return NOT_ENOUGH_DATA;
+    if (error != 0) {
+      return setReadError(error);
     }
   } while (outReadSize < destSize);
   return 0;
