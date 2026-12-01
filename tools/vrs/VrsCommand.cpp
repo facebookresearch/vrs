@@ -182,11 +182,11 @@ void printHelp(const string& appName) {
 
       << "\n"
       << CMD("Extract images to folder (jpg/png preserved, RAW converted to PNG or kept as raw with --raw-images)",
-             "extract-images file.vrs [ --to <folder_path> ] [ --raw-images ] [filter-options]")
+             "extract-images file.vrs [ --to <folder_path> ] [ --raw-images ] [ --fail-on-read-errors ] [filter-options]")
       << CMD("Extract audio as WAVE files",
-             "extract-audio file.vrs [ --to <folder_path> ] [filter-options]")
+             "extract-audio file.vrs [ --to <folder_path> ] [ --fail-on-read-errors ] [filter-options]")
       << CMD("Extract images, audio, and metadata",
-             "extract-all file.vrs [ --to <folder_path> ] [filter-options]")
+             "extract-all file.vrs [ --to <folder_path> ] [ --fail-on-read-errors ] [filter-options]")
 
       << "\n"
       << CMD("Verify file integrity", "check <file.vrs> [filter-options]")
@@ -563,13 +563,20 @@ int VrsCommand::runCommands() {
       printRecordFormatRecords(filteredReader, PrintoutType::Details);
       break;
     case Command::ExtractImages:
-      extractImages(targetPath.empty() ? "." : targetPath, filteredReader, extractImagesRaw);
+      statusCode = extractImages(
+          targetPath.empty() ? "." : targetPath,
+          filteredReader,
+          extractImagesRaw,
+          nullptr,
+          copyOptions.failOnReadErrors);
       break;
     case Command::ExtractAudio:
-      statusCode = extractAudio(targetPath.empty() ? "." : targetPath, filteredReader);
+      statusCode = extractAudio(
+          targetPath.empty() ? "." : targetPath, filteredReader, copyOptions.failOnReadErrors);
       break;
     case Command::ExtractAll:
-      statusCode = extractAll(targetPath.empty() ? "." : targetPath, filteredReader);
+      statusCode = extractAll(
+          targetPath.empty() ? "." : targetPath, filteredReader, copyOptions.failOnReadErrors);
       break;
     case Command::JsonDescription:
       cout << RecordFileInfo::jsonOverview(

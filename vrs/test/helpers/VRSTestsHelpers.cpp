@@ -69,6 +69,39 @@ int corruptRecordHeader(const string& path, size_t recordIndex) {
   return file.good() ? SUCCESS : FAILURE;
 }
 
+int corruptRecordData(const string& path, size_t recordIndex) {
+  int64_t recordOffset = 0;
+  {
+    RecordFileReader reader;
+    int status = reader.openFile(path);
+    if (status != 0) {
+      return status;
+    }
+    const auto& index = reader.getIndex();
+    if (recordIndex >= index.size()) {
+      return INVALID_PARAMETER;
+    }
+    recordOffset = index[recordIndex].fileOffset;
+  }
+  fstream file(path, ios::in | ios::out | ios::binary);
+  if (!file.is_open()) {
+    return FAILURE;
+  }
+  uint32_t recordHeaderSize = 0;
+  file.seekg(offsetof(FileFormat::FileHeader, recordHeaderSize));
+  file.read(reinterpret_cast<char*>(&recordHeaderSize), sizeof(recordHeaderSize));
+  file.seekg(recordOffset + offsetof(FileFormat::RecordHeader, compressionType));
+  const int compressionType = file.get();
+  if (!file.good() || compressionType == 0) {
+    return INVALID_PARAMETER;
+  }
+  // The compressed data starts with the compression frame's magic number
+  const char kZeros[4] = {};
+  file.seekp(recordOffset + recordHeaderSize);
+  file.write(kZeros, sizeof(kZeros));
+  return file.good() ? SUCCESS : FAILURE;
+}
+
 namespace {
 
 string copyToTempFile(const string& path) {
@@ -115,6 +148,14 @@ string copyWithCorruptRecord(const string& path, size_t recordIndex) {
 
 string copyWithCorruptRecord(const string& path, Record::Type recordType) {
   return copyWithCorruption(path, getFirstRecordIndex(path, recordType), corruptRecordHeader);
+}
+
+string copyWithCorruptRecordData(const string& path, size_t recordIndex) {
+  return copyWithCorruption(path, recordIndex, corruptRecordData);
+}
+
+string copyWithCorruptRecordData(const string& path, Record::Type recordType) {
+  return copyWithCorruption(path, getFirstRecordIndex(path, recordType), corruptRecordData);
 }
 
 const FileConfig& getClassicFileConfig() {

@@ -30,24 +30,40 @@ class ImageNamer;
 /// otherwise, raw images will be saved as png files, even if that means that a pixel format
 /// conversion is performed.
 /// @param imageNamer: an optional helper to customize how extracted images are named.
-/// @return A status code, 0 meaning success.
-void extractImages(
+/// @param failOnReadErrors: if true, records that can't be read are errors. By default, they are
+/// skipped, with a warning.
+/// @return A status code, 0 meaning success. An invalid time range is an error, even without
+/// failOnReadErrors. Extraction continues past errors, with the next records.
+int extractImages(
     const string& path,
     FilteredFileReader& filteredReader,
     bool extractImagesRaw = false,
-    ImageNamer* imageNamer = nullptr);
+    ImageNamer* imageNamer = nullptr,
+    bool failOnReadErrors = false);
 
 /// Helper for cli tool to extract raw audio streams from a VRS file into WAV files.
 /// Streams containing no audio will be ignored.
 /// @param folderPath: path to a folder where to extract the files
 /// @param filteredReader: filtered reader for the file to read from.
-/// @return A status code, 0 meaning success.
-int extractAudio(const string& folderPath, FilteredFileReader& filteredReader);
+/// @param failOnReadErrors: if true, records that can't be read are errors. By default, they are
+/// skipped, with a warning.
+/// @return A status code, 0 meaning success. An invalid time range is an error, even without
+/// failOnReadErrors. Extraction continues past errors, with the next records.
+int extractAudio(
+    const string& folderPath,
+    FilteredFileReader& filteredReader,
+    bool failOnReadErrors = false);
 
 /// Helper for cli tool to extract images, audio and metadata into files.
 /// @param folderPath: path to a folder where to extract the files
 /// @param filteredReader: filtered reader for the file to read from.
-/// @return A status code, 0 meaning success.
-int extractAll(const string& outputFolder, FilteredFileReader& filteredReader);
+/// @param failOnReadErrors: if true, records that can't be read are errors. By default, they are
+/// skipped, with a warning.
+/// @return A status code, 0 meaning success. An invalid time range is an error, even without
+/// failOnReadErrors. Extraction continues past errors, with the next records.
+int extractAll(
+    const string& outputFolder,
+    FilteredFileReader& filteredReader,
+    bool failOnReadErrors = false);
 
 } // namespace vrs::utils

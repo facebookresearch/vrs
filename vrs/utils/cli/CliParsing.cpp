@@ -43,6 +43,8 @@ bool parseCopyOptions(
   string_view compressionOption = "--compression=";
   if (arg == "--no-progress") {
     copyOptions.showProgress = false;
+  } else if (arg == "--fail-on-read-errors") {
+    copyOptions.failOnReadErrors = true;
   } else if (helpers::startsWith(arg, compressionOption)) {
     string_view optionValue = arg.substr(compressionOption.size());
     if (optionValue == "default") {
@@ -110,7 +112,9 @@ void printCopyOptionsHelp() {
          "  [ --chunk-size <nb>[M|G] ]: Split output file into chunks of <nb> MiB (default) or GiB.\n"
          "  [ --compression=<level> ]: Set lz4 or zstd record compression level.\n"
          "    levels: none, default, fast, tight, zfast, zlight, zmedium, ztight, zmax.\n"
-         "  [ --late-index ]: Write index at end of file (smaller file, but worse for streaming).\n";
+         "  [ --late-index ]: Write index at end of file (smaller file, but worse for streaming).\n"
+         "  [ --fail-on-read-errors ]: Make extractions fail (exit status 2) when some records can't\n"
+         "    be read, after extracting the others. By default, they skip them, with a warning.\n";
 }
 
 bool parseTagOverrideOptions(

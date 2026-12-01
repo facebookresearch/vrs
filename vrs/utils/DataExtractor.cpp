@@ -31,6 +31,7 @@
 #include <vrs/helpers/Throttler.h>
 #include <vrs/os/Utils.h>
 #include <vrs/utils/BufferRecordReader.hpp>
+#include <vrs/utils/IterateRecords.h>
 #include <vrs/utils/PixelFrame.h>
 #include <vrs/utils/RecordFileInfo.h>
 
@@ -306,7 +307,7 @@ DataExtractor::DataExtractor(RecordFileReader& reader, const string& outputFolde
     : reader_{reader}, outputFolder_{outputFolder} {}
 
 void DataExtractor::extract(StreamId id) {
-  auto extractor = make_unique<DataExtractorStreamPlayer>(
+  auto extractor = make_unique<internal::ReadErrorReporter<DataExtractorStreamPlayer>>(
       output_, os::pathJoin(outputFolder_, id.getNumericName()));
   reader_.setStreamPlayer(id, extractor.get());
   extractors_[id] = std::move(extractor);

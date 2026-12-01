@@ -54,6 +54,24 @@ string copyWithCorruptRecord(const string& path, size_t recordIndex);
 /// @param recordType: type of the record to corrupt.
 /// @return The path of the copy, or an empty string on failure.
 string copyWithCorruptRecord(const string& path, Record::Type recordType);
+/// Make a compressed record's data impossible to decompress, by overwriting the start of its
+/// compressed data, without changing its record header or the file's index: reading the record's
+/// header succeeds, but reading its data fails.
+/// @param path: a single-chunk VRS file, modified in place.
+/// @param recordIndex: index of the record in the file's index. The record must be compressed.
+/// @return 0 on success, or an error code.
+int corruptRecordData(const string& path, size_t recordIndex);
+/// Copy a single-chunk VRS file to a new temporary file, then corrupt the data of one of its
+/// records, using corruptRecordData().
+/// @param path: the file to copy.
+/// @param recordIndex: index of the record to corrupt, in the file's index.
+/// @return The path of the copy, or an empty string on failure.
+string copyWithCorruptRecordData(const string& path, size_t recordIndex);
+/// Same as above, for the file's first record of a type.
+/// @param path: the file to copy.
+/// @param recordType: type of the record to corrupt.
+/// @return The path of the copy, or an empty string on failure.
+string copyWithCorruptRecordData(const string& path, Record::Type recordType);
 
 #if !IS_WINDOWS_PLATFORM()
 /// Make this process's writes past `size` bytes of any file come up short, as when a disk fills

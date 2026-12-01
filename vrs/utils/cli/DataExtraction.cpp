@@ -29,16 +29,18 @@
 #include <vrs/utils/AudioExtractor.h>
 #include <vrs/utils/DataExtractor.h>
 #include <vrs/utils/ImageExtractor.h>
+#include <vrs/utils/IterateRecords.h>
 
 using namespace std;
 
 namespace vrs::utils {
 
-void extractImages(
+int extractImages(
     const string& path,
     FilteredFileReader& filteredReader,
     bool extractImagesRaw,
-    ImageNamer* imageNamer) {
+    ImageNamer* imageNamer,
+    bool failOnReadErrors) {
   if (!path.empty()) {
     os::makeDirectories(path);
   }
@@ -53,16 +55,18 @@ void extractImages(
   for (auto id : filteredReader.filter.streams) {
     if (filteredReader.reader.mightContainImages(id)) {
       extractors.emplace_back(
-          make_unique<ImageExtractor>(*imageNamer, path, imageCounter, extractImagesRaw));
+          make_unique<internal::ReadErrorReporter<ImageExtractor>>(
+              *imageNamer, path, imageCounter, extractImagesRaw));
       filteredReader.reader.setStreamPlayer(id, extractors.back().get());
     }
   }
-  filteredReader.iterateSafe();
+  int status = internal::iterateRecords(filteredReader, failOnReadErrors);
   extractors.clear();
   cout << "Found " << imageCounter << " image(s).\n";
+  return status;
 }
 
-int extractAudio(const string& path, FilteredFileReader& filteredReader) {
+int extractAudio(const string& path, FilteredFileReader& filteredReader, bool failOnReadErrors) {
   if (!path.empty()) {
     if (!os::pathExists(path)) {
       int status = os::makeDirectories(path);
@@ -82,24 +86,29 @@ int extractAudio(const string& path, FilteredFileReader& filteredReader) {
   deque<unique_ptr<StreamPlayer>> extractors;
   for (auto id : filteredReader.filter.streams) {
     if (filteredReader.reader.mightContainAudio(id)) {
-      extractors.emplace_back(make_unique<AudioExtractor>(path, id, audioFileCount));
+      extractors.emplace_back(
+          make_unique<internal::ReadErrorReporter<AudioExtractor>>(path, id, audioFileCount));
       filteredReader.reader.setStreamPlayer(id, extractors.back().get());
       ++streamCount;
     }
   }
-  filteredReader.iterateSafe();
+  int status = internal::iterateRecords(filteredReader, failOnReadErrors);
   cout << "Wrote " << audioFileCount << " audio file(s) from " << streamCount << " stream(s).\n";
-  return 0;
+  return status;
 }
 
-int extractAll(const string& outputFolder, FilteredFileReader& filteredReader) {
+int extractAll(
+    const string& outputFolder,
+    FilteredFileReader& filteredReader,
+    bool failOnReadErrors) {
   utils::DataExtractor extractor(filteredReader.reader, outputFolder);
   for (auto id : filteredReader.filter.streams) {
     extractor.extract(id);
   }
   IF_ERROR_LOG_AND_RETURN(extractor.createOutput());
-  filteredReader.iterateSafe();
-  return extractor.completeOutput();
+  int readStatus = internal::iterateRecords(filteredReader, failOnReadErrors);
+  int status = extractor.completeOutput();
+  return readStatus != 0 ? readStatus : status;
 }
 
 } // namespace vrs::utils

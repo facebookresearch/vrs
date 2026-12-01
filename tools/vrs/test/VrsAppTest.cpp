@@ -28,8 +28,10 @@
 
 #include <test_helpers/GTestMacros.h>
 #include <vrs/RecordFileReader.h>
+#include <vrs/RecordFormatStreamPlayer.h>
 #include <vrs/os/Utils.h>
 #include <vrs/test/helpers/VRSTestsHelpers.h>
+#include <vrs/utils/IterateRecords.h>
 #include <vrs/utils/Validation.h>
 #include <vrs/utils/cli/CliParsing.h>
 #include <vrs/utils/cli/DataExtraction.h>
@@ -116,6 +118,28 @@ int runVrs(const string& args) {
 
 string getSampleFile() {
   return os::pathJoin(getTestDataDir(), "VRS_Files/sample_file.vrs");
+}
+
+// Index of the first data record of the first stream that might contain images, or audio.
+size_t getFirstDataRecordIndex(RecordFileReader& reader, bool isImage) {
+  for (StreamId id : reader.getStreams()) {
+    if (isImage ? reader.mightContainImages(id) : reader.mightContainAudio(id)) {
+      const IndexRecord::RecordInfo* record = reader.getRecord(id, Record::Type::DATA, 0);
+      if (record != nullptr) {
+        return reader.getRecordIndex(record);
+      }
+    }
+  }
+  return reader.getIndex().size();
+}
+
+// Extract a file's content: expect success by default, and an error with --fail-on-read-errors.
+void expectReadErrorExitStatuses(const string& path, const string& command) {
+  const string folder = os::getUniquePath(os::getTempFolder() + "extract");
+  const string args = command + " " + path + " --to " + folder;
+  EXPECT_EQ(runVrs(args), kExitSuccess) << command;
+  EXPECT_EQ(runVrs(args + " --fail-on-read-errors"), kExitError) << command;
+  removeFolder(folder);
 }
 
 } // namespace
@@ -599,4 +623,45 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioBadFolderExitCode)) {
   ofstream(notAFolder) << "Not a folder.\n";
   EXPECT_EQ(runVrs("extract-audio " + getSampleFile() + " --to " + notAFolder), kExitError);
   os::remove(notAFolder);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(extractReadErrorExitCode)) {
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(getSampleFile()), 0);
+  const size_t imageRecord = getFirstDataRecordIndex(reader, true);
+  const size_t audioRecord = getFirstDataRecordIndex(reader, false);
+  ASSERT_LT(imageRecord, reader.getIndex().size());
+  ASSERT_LT(audioRecord, reader.getIndex().size());
+  reader.closeFile();
+  // A copy of the sample file whose first image record and first audio record can't be read.
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), imageRecord);
+  ASSERT_FALSE(corruptFile.empty());
+  ASSERT_EQ(vrs::test::corruptRecordHeader(corruptFile, audioRecord), 0);
+  expectReadErrorExitStatuses(corruptFile, "extract-images");
+  expectReadErrorExitStatuses(corruptFile, "extract-audio");
+  expectReadErrorExitStatuses(corruptFile, "extract-all");
+  os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(extractDataReadErrorExitCode)) {
+  // A copy of the sample file whose first data record, an image, has a valid record header, but
+  // compressed data that can't be decompressed.
+  const string corruptFile =
+      vrs::test::copyWithCorruptRecordData(getSampleFile(), Record::Type::DATA);
+  ASSERT_FALSE(corruptFile.empty());
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(corruptFile), 0);
+  const auto& index = reader.getIndex();
+  const auto record = find_if(index.begin(), index.end(), [](const IndexRecord::RecordInfo& r) {
+    return r.recordType == Record::Type::DATA;
+  });
+  ASSERT_NE(record, index.end());
+  ASSERT_TRUE(reader.mightContainImages(record->streamId));
+  utils::internal::ReadErrorReporter<RecordFormatStreamPlayer> player;
+  reader.setStreamPlayer(record->streamId, &player);
+  EXPECT_NE(reader.readRecord(*record), 0);
+  reader.closeFile();
+  expectReadErrorExitStatuses(corruptFile, "extract-images");
+  expectReadErrorExitStatuses(corruptFile, "extract-all");
+  os::remove(corruptFile);
 }

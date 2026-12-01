@@ -48,7 +48,7 @@ inline int toExitStatus(int status, bool differencesFound) {
 void printExitStatusHelp();
 
 /// Parse copy options for copy/merge/filter operations.
-/// --no-progress, --compression=<value>, --chunk-size <size>, --mt <n>
+/// --no-progress, --compression=<value>, --chunk-size <size>, --mt <n>, --fail-on-read-errors
 /// @param appName: Name of the application binary for error messages
 /// @param arg: string to check.
 /// @param argn: current argument index number, updated if more arguments were consumed.

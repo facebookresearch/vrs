@@ -20,14 +20,31 @@
 
 #include <TestDataDir/TestDataDir.h>
 
+#include <vrs/ErrorCode.h>
+#include <vrs/StreamPlayer.h>
 #include <vrs/os/Utils.h>
 #include <vrs/utils/FilteredFileReader.h>
+#include <vrs/utils/IterateRecords.h>
 
 using namespace std;
 using namespace vrs;
 using namespace vrs::utils;
 
 using coretech::getTestDataDir;
+
+namespace {
+
+class RecordCounter : public StreamPlayer {
+ public:
+  bool processRecordHeader(const CurrentRecord&, DataReference&) override {
+    recordCount++;
+    return false;
+  }
+
+  uint32_t recordCount{0};
+};
+
+} // namespace
 
 struct FilteredFileReaderTest : testing::Test {
   string kTestFilePath = os::pathJoin(getTestDataDir(), "VRS_Files/sample_raw_pixel_formats.vrs");
@@ -39,6 +56,17 @@ struct FilteredFileReaderTest : testing::Test {
     ASSERT_EQ(filteredReader.reader.getStreams().size(), enumCount<PixelFormat>() - 1);
   }
 };
+
+TEST_F(FilteredFileReaderTest, iterateRecordsInvalidRangeClearsStreamPlayers) {
+  const IndexRecord::RecordInfo& record = filteredReader.reader.getIndex().front();
+  RecordCounter counter;
+  filteredReader.reader.setStreamPlayer(record.streamId, &counter);
+  filteredReader.setMinTime(10, false);
+  filteredReader.setMaxTime(5, false);
+  EXPECT_EQ(utils::internal::iterateRecords(filteredReader, false), INVALID_RANGE);
+  EXPECT_EQ(filteredReader.reader.readRecord(record), 0);
+  EXPECT_EQ(counter.recordCount, 0);
+}
 
 TEST_F(FilteredFileReaderTest, excludeStreams) {
   utils::RecordFilterParams filters;

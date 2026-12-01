@@ -38,6 +38,15 @@ class AudioTrackExtractor : public RecordFormatStreamPlayer {
   bool hasFailed() const {
     return !status_.empty();
   }
+  /// The error reading a record's audio data that stopped the extraction, if any.
+  int getStopReadError() const {
+    return stopReadError_;
+  }
+  /// True if the extraction failed for a reason other than audio data it couldn't read, such as an
+  /// unsupported audio format, or a wav file that couldn't be written or finalized.
+  bool hasHardFailure() const {
+    return hardFailure_;
+  }
   string getSummary(
       const string& vrsFilePath,
       StreamId streamId,
@@ -46,7 +55,7 @@ class AudioTrackExtractor : public RecordFormatStreamPlayer {
       double lastImageTime);
 
  protected:
-  bool stop(const string& reason);
+  bool stop(const string& reason, int readError = 0);
   static uint32_t frameDifferenceWeight(int32_t frameDifference);
 
   // path to the output wav file
@@ -63,6 +72,8 @@ class AudioTrackExtractor : public RecordFormatStreamPlayer {
 
   // Error status describing what happened, or the empty string if nothing lethal is reported
   string status_;
+  int stopReadError_{};
+  bool hardFailure_{};
   // For validation: start timestamp of the audio segment
   double audioStartTimestamp_ = 0;
   // For validation: count of audio samples previously processed since the start of the segment
@@ -94,10 +105,11 @@ class AudioTrackExtractor : public RecordFormatStreamPlayer {
 /// @param filteredReader: source recording, with its record filters.
 /// @param wavFilePath: path of the WAV file to write. The ".wav" extension is added if missing.
 /// @param copyOptions: copyOptions.outResultText is set to the json diagnostic, also on failure.
-/// Other parameters are not applicable.
+/// With copyOptions.failOnReadErrors, records that can't be read are errors. By default, they are
+/// skipped, with a warning. Other parameters are not applicable.
 /// @return 0 on success, or a non-zero error code if no audio track could be extracted, extraction
-/// stopped on an error (see the json diagnostic's status), or the json diagnostic file couldn't be
-/// written.
+/// stopped on an error (see the json diagnostic's status), a record couldn't be read with
+/// copyOptions.failOnReadErrors, or the json diagnostic file couldn't be written.
 int extractAudioTrack(
     FilteredFileReader& filteredReader,
     const string& wavFilePath,

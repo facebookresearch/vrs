@@ -30,6 +30,7 @@
 #include <vrs/helpers/Strings.h>
 #include <vrs/os/Utils.h>
 #include <vrs/utils/AudioExtractor.h>
+#include <vrs/utils/IterateRecords.h>
 
 using namespace std;
 using namespace vrs;
@@ -46,8 +47,13 @@ AudioTrackExtractor::~AudioTrackExtractor() {
   AudioExtractor::closeWavFile(wavFile_);
 }
 
-bool AudioTrackExtractor::stop(const string& reason) {
+bool AudioTrackExtractor::stop(const string& reason, int readError) {
   status_ = reason;
+  if (readError != 0) {
+    stopReadError_ = readError;
+  } else {
+    hardFailure_ = true;
+  }
   stop_ = true;
   return false;
 }
@@ -131,7 +137,8 @@ bool AudioTrackExtractor::onAudioRead(
         fmt::format(
             "Can't read record at {}: {}",
             humanReadableTimestamp(record.timestamp),
-            errorCodeToMessage(status)));
+            errorCodeToMessage(status)),
+        status);
   }
 
   status = AudioExtractor::writeWavAudioData(wavFile_, audioBlockSpec, audio_);
@@ -163,8 +170,11 @@ string AudioTrackExtractor::getSummary(
   JDocument doc;
   JsonWrapper json{doc};
   int closeStatus = AudioExtractor::closeWavFile(wavFile_);
-  if (closeStatus != 0 && status_.empty()) {
-    status_ = fmt::format("Can't finalize the wav file: {}", errorCodeToMessage(closeStatus));
+  if (closeStatus != 0) {
+    hardFailure_ = true;
+    const string closeError =
+        fmt::format("Can't finalize the wav file: {}", errorCodeToMessage(closeStatus));
+    status_ = status_.empty() ? closeError : fmt::format("{}. {}", status_, closeError);
   }
   json.addMember("input", vrsFilePath);
   json.addMember("output", wavFilePath_);
@@ -269,7 +279,8 @@ int extractAudioTrack(
         return failure(doc, jsonFilePath, copyOptions.outResultText);
       }
       streamId = id;
-      audioExtractor = make_unique<AudioTrackExtractor>(wavFilePath, stop);
+      audioExtractor =
+          make_unique<internal::ReadErrorReporter<AudioTrackExtractor>>(wavFilePath, stop);
       filteredReader.reader.setStreamPlayer(id, audioExtractor.get());
     }
   }
@@ -277,7 +288,7 @@ int extractAudioTrack(
     json.addMember("status", "No audio track found.");
     return failure(doc, jsonFilePath, copyOptions.outResultText);
   }
-  filteredReader.iterateSafe();
+  const int readStatus = internal::iterateRecords(filteredReader, copyOptions.failOnReadErrors);
   double firstImageTime = -1;
   double lastImageTime = -1;
   for (auto id : filteredReader.filter.streams) {
@@ -299,7 +310,15 @@ int extractAudioTrack(
       firstImageTime,
       lastImageTime);
   const int writeStatus = writeJson(jsonFilePath, copyOptions.outResultText);
-  return audioExtractor->hasFailed() ? FAILURE : writeStatus;
+  if (audioExtractor->hasHardFailure()) {
+    return FAILURE;
+  }
+  // Stopping on audio data that can't be read follows the read error policy
+  const int stopReadError = audioExtractor->getStopReadError();
+  if (stopReadError != 0 && copyOptions.failOnReadErrors) {
+    return stopReadError;
+  }
+  return readStatus != 0 ? readStatus : writeStatus;
 }
 
 string extractAudioTrack(FilteredFileReader& filteredReader, const string& wavFilePath) {
