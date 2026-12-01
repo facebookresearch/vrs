@@ -18,6 +18,8 @@
 
 #include <iostream>
 
+#include <fmt/format.h>
+
 #include <vrs/helpers/Strings.h>
 
 using namespace std;
@@ -113,8 +115,11 @@ void printCopyOptionsHelp() {
          "  [ --compression=<level> ]: Set lz4 or zstd record compression level.\n"
          "    levels: none, default, fast, tight, zfast, zlight, zmedium, ztight, zmax.\n"
          "  [ --late-index ]: Write index at end of file (smaller file, but worse for streaming).\n"
-         "  [ --fail-on-read-errors ]: Make extractions fail (exit status 2) when some records can't\n"
-         "    be read, after extracting the others. By default, they skip them, with a warning.\n";
+         "  [ --fail-on-read-errors ]: Fail (exit status 2) when some source records can't be read,\n"
+         "    after extracting or copying the others; uploads then publish nothing. Use it in\n"
+         "    pipelines that must not accept incomplete copies or uploads. By default, such records\n"
+         "    are skipped with a warning, and the command succeeds: many existing pipelines rely on\n"
+         "    this legacy behavior to salvage damaged recordings. The default may change later.\n";
 }
 
 bool parseTagOverrideOptions(
@@ -347,6 +352,15 @@ void printDecimationOptionsHelp() {
          "  [ --bucket-interval <timestamp_interval> ]\n"
          "  [ --bucket-max-delta <timestamp_delta> ]: Group records with similar timestamps into buckets.\n"
          "    Outputs one records per stream per bucket. Skips records with timestamps exceeding max-delta.\n";
+}
+
+void printReadErrorsHint(const CopyOptions& copyOptions, bool isUpload) {
+  if (copyOptions.outIssueCount > 0 && copyOptions.failOnReadErrors) {
+    fmt::print(
+        stderr,
+        "{}Without --fail-on-read-errors, records that can't be read are skipped.\n",
+        isUpload ? "Nothing was uploaded. " : "");
+  }
 }
 
 void printExitStatusHelp() {

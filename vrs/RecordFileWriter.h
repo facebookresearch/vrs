@@ -257,6 +257,16 @@ class VRS_API RecordFileWriter {
   /// recording error.
   virtual int waitForFileClosed();
 
+  /// End the recording of a file created with createFileAsync() or createChunkedFile() as a
+  /// failed recording, as when writing records fails: records not written yet are dropped, the
+  /// WriteFileHandler is aborted rather than closed, and the NewChunkHandler gets
+  /// recordingFailed() instead of the remaining chunk notifications. Upload handlers then publish
+  /// nothing. Waits for the file to be closed.
+  /// @param error: why the recording failed. FAILURE is used if it is 0.
+  /// @return The recording error: `error`, or an error that occurred earlier while writing.
+  /// NO_FILE_OPEN if there is no background writer.
+  int abortFile(int error);
+
   /// Set a tag value.
   /// Note: tags are written when the file is created! Changes made later will not be saved!
   /// Tags are written early, so that if the app crashes, or we run out of disk space, we don't

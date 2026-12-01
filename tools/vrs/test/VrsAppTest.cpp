@@ -32,6 +32,7 @@
 #include <vrs/helpers/Strings.h>
 #include <vrs/os/Utils.h>
 #include <vrs/test/helpers/VRSTestsHelpers.h>
+#include <vrs/utils/FilterCopy.h>
 #include <vrs/utils/IterateRecords.h>
 #include <vrs/utils/Validation.h>
 #include <vrs/utils/cli/CliParsing.h>
@@ -117,6 +118,10 @@ int runVrs(const string& args) {
   return vrs.runProcess();
 }
 
+int runVrs(const string& args, string& outOutput) {
+  return VrsProcess().runCapturingAllOutput(args, outOutput);
+}
+
 string getSampleFile() {
   return os::pathJoin(getTestDataDir(), "VRS_Files/sample_file.vrs");
 }
@@ -142,6 +147,24 @@ void expectReadErrorExitStatuses(const string& path, const string& command) {
   EXPECT_EQ(runVrs(args + " --fail-on-read-errors"), kExitError) << command;
   removeFolder(folder);
 }
+
+size_t getRecordCount(const string& path) {
+  RecordFileReader reader;
+  return reader.openFile(path) == 0 ? reader.getIndex().size() : 0;
+}
+
+// Default file delegate, that tells when a copy's file is closed after read errors.
+class ReadErrorsDelegate : public ThrottledFileDelegate {
+ public:
+  explicit ReadErrorsDelegate(int& outFirstReadError) : firstReadError_{outFirstReadError} {}
+  int closeFileAfterReadErrors(int firstReadError) override {
+    firstReadError_ = firstReadError;
+    return ThrottledFileDelegate::closeFileAfterReadErrors(firstReadError);
+  }
+
+ private:
+  int& firstReadError_;
+};
 
 } // namespace
 
@@ -703,5 +726,111 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(extractDataReadErrorExitCode)) {
   reader.closeFile();
   expectReadErrorExitStatuses(corruptFile, "extract-images");
   expectReadErrorExitStatuses(corruptFile, "extract-all");
+  os::remove(corruptFile);
+}
+TEST_F(VrsAppTest, ANDROID_DISABLED(copyCorruptFileReportsError)) {
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), Record::Type::DATA);
+  ASSERT_FALSE(corruptFile.empty());
+  const size_t recordCount = getRecordCount(corruptFile);
+  const string outputFile = os::getUniquePath(os::getTempFolder() + "copyCorruptFile") + ".vrs";
+  FilteredFileReader source(corruptFile);
+  ASSERT_EQ(source.openFile({}), 0);
+  CopyOptions options{false};
+  int firstReadError = 0;
+  int status = filterCopy(
+      source, outputFile, options, makeCopier, make_unique<ReadErrorsDelegate>(firstReadError));
+  EXPECT_EQ(status, 0);
+  EXPECT_EQ(firstReadError, 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_EQ(getRecordCount(outputFile), recordCount - 1);
+  options.failOnReadErrors = true;
+  status = filterCopy(
+      source, outputFile, options, makeCopier, make_unique<ReadErrorsDelegate>(firstReadError));
+  EXPECT_NE(status, 0);
+  EXPECT_EQ(firstReadError, status);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_EQ(getRecordCount(outputFile), recordCount - 1);
+  const string copyArgs = "copy " + corruptFile + " --to " + outputFile + " --no-progress";
+  string output;
+  EXPECT_EQ(runVrs(copyArgs, output), kExitSuccess);
+  EXPECT_NE(output.find("Warning:"), string::npos) << output;
+  EXPECT_EQ(runVrs(copyArgs + " --fail-on-read-errors", output), kExitError);
+  EXPECT_NE(output.find("--fail-on-read-errors"), string::npos) << output;
+  os::remove(outputFile);
+  os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(mergeCorruptFileReportsError)) {
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), Record::Type::DATA);
+  ASSERT_FALSE(corruptFile.empty());
+  const string otherFile = os::pathJoin(getTestDataDir(), "VRS_Files/simulated.vrs");
+  const string outputFile = os::getUniquePath(os::getTempFolder() + "mergeCorruptFile") + ".vrs";
+  FilteredFileReader otherSource(otherFile);
+  ASSERT_EQ(otherSource.openFile({}), 0);
+  vector<FilteredFileReader*> otherSources{&otherSource};
+  CopyOptions options{false};
+  // Merges drop duplicate records: count the records of a merge of the intact source.
+  FilteredFileReader intactSource(getSampleFile());
+  ASSERT_EQ(intactSource.openFile({}), 0);
+  ASSERT_EQ(filterMerge(intactSource, otherSources, outputFile, options), 0);
+  const size_t recordCount = getRecordCount(outputFile);
+  FilteredFileReader source(corruptFile);
+  ASSERT_EQ(source.openFile({}), 0);
+  EXPECT_EQ(filterMerge(source, otherSources, outputFile, options), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_EQ(getRecordCount(outputFile), recordCount - 1);
+  options.failOnReadErrors = true;
+  int firstReadError = 0;
+  int status = filterMerge(
+      source, otherSources, outputFile, options, make_unique<ReadErrorsDelegate>(firstReadError));
+  EXPECT_NE(status, 0);
+  EXPECT_EQ(firstReadError, status);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_EQ(getRecordCount(outputFile), recordCount - 1);
+  const string copyArgs =
+      "copy " + corruptFile + " " + otherFile + " --to " + outputFile + " --no-progress";
+  string output;
+  EXPECT_EQ(runVrs(copyArgs, output), kExitSuccess);
+  EXPECT_NE(output.find("Warning:"), string::npos) << output;
+  EXPECT_EQ(runVrs(copyArgs + " --fail-on-read-errors", output), kExitError);
+  EXPECT_NE(output.find("--fail-on-read-errors"), string::npos) << output;
+  os::remove(outputFile);
+  os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(copyCorruptPreRollReportsError)) {
+  // Find a data record preceded by a configuration record of its stream, which pre-roll reads.
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(getSampleFile()), 0);
+  const auto& index = reader.getIndex();
+  size_t configIndex = index.size();
+  double afterTime = 0;
+  for (size_t k = 0; k < index.size() && configIndex == index.size(); ++k) {
+    if (index[k].recordType == Record::Type::DATA) {
+      for (size_t c = k; c-- > 0;) {
+        if (index[c].streamId == index[k].streamId &&
+            index[c].recordType == Record::Type::CONFIGURATION &&
+            index[c].timestamp < index[k].timestamp) {
+          configIndex = c;
+          afterTime = index[k].timestamp;
+          break;
+        }
+      }
+    }
+  }
+  ASSERT_LT(configIndex, index.size());
+  reader.closeFile();
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), configIndex);
+  ASSERT_FALSE(corruptFile.empty());
+  const string outputFile = os::getUniquePath(os::getTempFolder() + "copyPreRoll") + ".vrs";
+  FilteredFileReader source(corruptFile);
+  ASSERT_EQ(source.openFile({}), 0);
+  source.setMinTime(afterTime, false);
+  CopyOptions options{false};
+  EXPECT_EQ(filterCopy(source, outputFile, options), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  options.failOnReadErrors = true;
+  EXPECT_NE(filterCopy(source, outputFile, options), 0);
+  os::remove(outputFile);
   os::remove(corruptFile);
 }

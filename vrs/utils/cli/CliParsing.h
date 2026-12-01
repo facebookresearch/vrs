@@ -73,6 +73,12 @@ bool parseCopyOptions(
     CopyOptions& copyOptions);
 /// Print copy options help
 void printCopyOptionsHelp();
+/// After a copy, merge or upload that failed with --fail-on-read-errors and found source records
+/// that could not be read, tell that the default skips them. The operation may also have failed
+/// for other reasons.
+/// @param copyOptions: options of the failed operation.
+/// @param isUpload: true if the operation was an upload.
+void printReadErrorsHint(const CopyOptions& copyOptions, bool isUpload);
 
 /// Parse tag override options for copy/merge/filter operations.
 /// --file-tag <tag-name> <tag-value>, --stream-tag <tag-name> <tag-value>

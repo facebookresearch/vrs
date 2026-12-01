@@ -105,6 +105,12 @@ class ThrottledFileDelegate {
   }
   virtual int createFile(const string& pathToCopy);
   virtual int closeFile();
+  /// Close the file of a copy that couldn't read some source records, with
+  /// CopyOptions::failOnReadErrors. By default, the file is closed normally, keeping the records
+  /// that were copied. Upload delegates override it to publish nothing.
+  /// @param firstReadError: the first source record read error.
+  /// @return A status code, 0 meaning the file was closed successfully.
+  virtual int closeFileAfterReadErrors(int firstReadError);
 
  protected:
   ThrottledWriter* throttledWriter_{};

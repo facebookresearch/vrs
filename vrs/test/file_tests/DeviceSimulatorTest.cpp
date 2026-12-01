@@ -302,6 +302,29 @@ TEST_F(DeviceSimulator, writeErrorFailsRecordingWithoutLastChunk) {
   deleteChunkedFile(testPath);
 }
 
+TEST_F(DeviceSimulator, abortFileFailsRecordingWithoutLastChunk) {
+  const string testPath = os::getTempFolder() + "AbortFile.vrs";
+  vector<int> failures;
+  vector<string> unnotifiedChunks;
+  bool lastChunkSeen = false;
+  FixedSizeDataRecordable recordable(1000);
+  RecordFileWriter writer;
+  EXPECT_EQ(writer.abortFile(INVALID_DISK_DATA), NO_FILE_OPEN);
+  writer.addRecordable(&recordable);
+  ASSERT_EQ(
+      writer.createChunkedFile(
+          testPath, 0, make_unique<FailureCollector>(failures, unnotifiedChunks, lastChunkSeen)),
+      0);
+  for (int k = 1; k <= 10; ++k) {
+    recordable.createDataRecord(k);
+  }
+  EXPECT_EQ(writer.abortFile(INVALID_DISK_DATA), INVALID_DISK_DATA);
+  EXPECT_EQ(failures, vector<int>{INVALID_DISK_DATA});
+  EXPECT_FALSE(lastChunkSeen);
+  EXPECT_EQ(unnotifiedChunks, (vector<string>{testPath, testPath + "_1"}));
+  deleteChunkedFile(testPath);
+}
+
 TEST_F(DeviceSimulator, failedAddChunkKeepsWritingTheNotifiedChunk) {
   const string testPath = os::getTempFolder() + "FailedAddChunk.vrs";
   map<string, int> notifications;

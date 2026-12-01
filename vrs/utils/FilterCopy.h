@@ -67,6 +67,10 @@ unique_ptr<StreamPlayer> makeCopier(
 /// This might be useful when doing more advanced operations, such as uploads.
 /// @return a status code, with 0 meaning success, and any non-zero value is a failure, in which
 /// case an error message will be printed in cerr.
+/// Source records that can't be read are not copied, and their count is set in
+/// copyOptions.outIssueCount and printed on stderr. By default, the other records are copied, and
+/// the copy succeeds. With copyOptions.failOnReadErrors, the first read error is returned after the
+/// other records are copied (see ThrottledFileDelegate::closeFileAfterReadErrors()).
 int filterCopy(
     FilteredFileReader& filteredReader,
     const string& pathToCopy,
@@ -84,6 +88,7 @@ int filterCopy(
 /// This might be useful when doing more advanced operations, such as uploads.
 /// @return a status code, with 0 meaning success, and any non-zero value is a failure, in which
 /// case an error message will be printed in cerr.
+/// Source records that can't be read are handled as in filterCopy().
 int filterMerge(
     FilteredFileReader& recordFilter,
     const vector<FilteredFileReader*>& moreRecordFilters,

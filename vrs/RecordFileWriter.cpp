@@ -694,6 +694,15 @@ int RecordFileWriter::closeFileAsync() {
   return writerThreadData_->fileError; // if there was some error already, say so
 }
 
+int RecordFileWriter::abortFile(int error) {
+  if (writerThreadData_ == nullptr) {
+    return NO_FILE_OPEN;
+  }
+  int noError = 0;
+  writerThreadData_->fileError.compare_exchange_strong(noError, error != 0 ? error : FAILURE);
+  return waitForFileClosed();
+}
+
 int RecordFileWriter::waitForFileClosed() {
   if (writerThreadData_ == nullptr) {
     return NO_FILE_OPEN;

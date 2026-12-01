@@ -623,6 +623,8 @@ int VrsCommand::doCopyMerge() {
   }
   if (statusCode != 0) {
     cerr << commandName << " failed: " << errorCodeToMessage(statusCode) << "\n";
+    // Not an upload, even to a remote destination: vrs copies and merges keep the readable records.
+    printReadErrorsHint(copyOptions, false);
   } else {
     double duration = os::getTimestampSec() - timeBefore;
     if (!copyOptions.outUri.empty() && copyOptions.outUri != "gaia:0") {

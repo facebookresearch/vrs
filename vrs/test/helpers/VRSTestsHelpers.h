@@ -18,6 +18,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -82,6 +83,25 @@ void limitFileSize(uint64_t size);
 /// Undo limitFileSize().
 void removeFileSizeLimit();
 #endif
+
+/// Recordable writing one-byte configuration and state records, and data records of a fixed size.
+class FixedSizeDataRecordable : public Recordable {
+ public:
+  explicit FixedSizeDataRecordable(size_t dataSize)
+      : Recordable(RecordableTypeId::UnitTest1), data_(dataSize, 1) {}
+  const Record* createConfigurationRecord() override {
+    return createRecord(0, Record::Type::CONFIGURATION, 1);
+  }
+  const Record* createStateRecord() override {
+    return createRecord(0, Record::Type::STATE, 1);
+  }
+  void createDataRecord(double timestamp) {
+    createRecord(timestamp, Record::Type::DATA, 1, DataSource(data_));
+  }
+
+ private:
+  std::vector<uint8_t> data_;
+};
 
 // backdoor operations for testing
 struct RecordFileWriterTester {

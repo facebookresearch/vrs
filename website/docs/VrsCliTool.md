@@ -482,6 +482,8 @@ To copy 10 seconds of a file with `zmedium` compression while skipping the first
 vrs copy original.vrs --to new.vrs --range +2 +12 --compression=zmedium
 ```
 
+If some source records can't be read, `copy` and `merge` copy every record they can read and succeed, with a warning, and uploads publish the readable records. This default preserves the legacy behavior: many existing pipelines rely on it to salvage what can be read from damaged or truncated recordings. In pipelines that must not accept incomplete copies or uploads, add `--fail-on-read-errors`: copies still copy every record they can read, then fail with exit status 2, and uploads publish nothing. Strict mode is opt-in for now, and the default may change once callers have moved.
+
 <!-- prettier-ignore -->
 :::important
 Stream instance IDs may change during a copy. Check the output file for the new stream IDs.

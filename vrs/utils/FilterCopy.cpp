@@ -21,6 +21,8 @@
 #include <iomanip>
 #include <iostream>
 
+#include <fmt/format.h>
+
 #define DEFAULT_LOG_CHANNEL "FilterCopy"
 #include <logging/Log.h>
 
@@ -63,6 +65,42 @@ void printProgress(const char* status, size_t currentSize, size_t totalSize, boo
   }
 }
 
+namespace {
+
+// Track source record read errors, so that copies can report them after copying what they can.
+class ReadErrorTracker {
+ public:
+  void readRecord(RecordFileReader& reader, const IndexRecord::RecordInfo& record) {
+    int status = reader.readRecord(record);
+    if (status != 0 && readErrorCount_++ == 0) {
+      firstReadError_ = status;
+    }
+  }
+  int closeFile(ThrottledFileDelegate& throttledFileDelegate, const CopyOptions& copyOptions)
+      const {
+    copyOptions.outIssueCount = readErrorCount_;
+    if (readErrorCount_ == 0) {
+      return throttledFileDelegate.closeFile();
+    }
+    fmt::print(
+        stderr,
+        "{}: {} source records could not be read and were not copied.\n",
+        copyOptions.failOnReadErrors ? "Error" : "Warning",
+        readErrorCount_);
+    if (!copyOptions.failOnReadErrors) {
+      return throttledFileDelegate.closeFile();
+    }
+    int status = throttledFileDelegate.closeFileAfterReadErrors(firstReadError_);
+    return status != 0 ? status : firstReadError_;
+  }
+
+ private:
+  int firstReadError_ = 0;
+  uint32_t readErrorCount_ = 0;
+};
+
+} // namespace
+
 unique_ptr<StreamPlayer> makeCopier(
     RecordFileReader& fileReader,
     RecordFileWriter& fileWriter,
@@ -97,16 +135,29 @@ int filterCopy(
   if (copyOptions.preallocateIndex && throttledFileDelegate->shouldPreallocateIndex()) {
     writer.preallocateIndex(filteredReader.buildIndex());
   }
+  copyOptions.outIssueCount = 0;
   int copyResult = throttledFileDelegate->createFile(pathToCopy);
   if (copyResult == 0) {
+    ReadErrorTracker readErrors;
+    auto readRecord = [&readErrors](
+                          RecordFileReader& reader, const IndexRecord::RecordInfo& record) {
+      readErrors.readRecord(reader, record);
+      return true;
+    };
+    // make sure to copy most recent config & state records
+    filteredReader.preRollConfigAndState(readRecord);
     // Init tracker progress early, to be sure we track the background thread queue size
-    filteredReader.preRollConfigAndState(); // make sure to copy most recent config & state records
     throttledWriter.initTimeRange(startTimestamp, endTimestamp, &filteredReader.reader);
-    filteredReader.iterateAdvanced(&throttledWriter);
+    if (filteredReader.timeRangeValid()) {
+      filteredReader.iterateAdvanced(readRecord, &throttledWriter);
+    } else {
+      fmt::print(stderr, "Time Range invalid: {}\n", filteredReader.getTimeConstraintDescription());
+    }
+    filteredReader.reader.clearStreamPlayers();
     for (auto& filter : filters) {
       filter->flush();
     }
-    copyResult = throttledFileDelegate->closeFile();
+    copyResult = readErrors.closeFile(*throttledFileDelegate, copyOptions);
     if (writer.getBackgroundThreadQueueByteSize() != 0) {
       XR_LOGE("Unexpected count of bytes left in queue after copy!");
     }
@@ -299,18 +350,20 @@ int filterMerge(
     recordFileWriter.preallocateIndex(std::move(preliminaryIndex));
   }
 
+  copyOptions.outIssueCount = 0;
   int mergeResult = throttledFileDelegate->createFile(pathToCopy);
   if (mergeResult == 0) {
+    ReadErrorTracker readErrors;
     // read all the records in order
     if (!records.empty()) {
       throttledWriter.initTimeRange(
           records.front().record->timestamp, records.back().record->timestamp);
       for (auto& recordSource : records) {
-        recordSource.reader->readRecord(*recordSource.record);
+        readErrors.readRecord(*recordSource.reader, *recordSource.record);
         throttledWriter.onRecordDecoded(recordSource.record->timestamp);
       }
     }
-    mergeResult = throttledFileDelegate->closeFile();
+    mergeResult = readErrors.closeFile(*throttledFileDelegate, copyOptions);
   }
   return mergeResult;
 }

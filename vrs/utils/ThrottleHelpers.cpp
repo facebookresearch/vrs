@@ -191,4 +191,8 @@ int ThrottledFileDelegate::closeFile() {
   return throttledWriter_->closeFile();
 }
 
+int ThrottledFileDelegate::closeFileAfterReadErrors(int /*firstReadError*/) {
+  return closeFile();
+}
+
 } // namespace vrs::utils
