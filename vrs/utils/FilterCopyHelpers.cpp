@@ -62,18 +62,8 @@ Writer::createRecord(double timestamp, Record::Type type, uint32_t formatVersion
   return Recordable::createRecord(timestamp, type, formatVersion, src);
 }
 
-CopyOptions::CopyOptions(const CopyOptions& rhs)
-    : compressionPoolSize{rhs.compressionPoolSize},
-      showProgress{rhs.showProgress},
-      graceWindow{rhs.graceWindow},
-      jsonOutput{rhs.jsonOutput},
-      maxChunkSizeMB{rhs.maxChunkSizeMB},
-      mergeStreams{rhs.mergeStreams} {
-  if (rhs.tagOverrider) {
-    TagOverrider& thisTagOverrider = getTagOverrider();
-    thisTagOverrider.fileTags = rhs.tagOverrider->fileTags;
-    thisTagOverrider.streamTags = rhs.tagOverrider->streamTags;
-  }
+CopyOptions::CopyOptions(const CopyOptions& rhs) {
+  *this = rhs;
 }
 
 CopyOptions& CopyOptions::operator=(const CopyOptions& rhs) {
@@ -83,13 +73,17 @@ CopyOptions& CopyOptions::operator=(const CopyOptions& rhs) {
     graceWindow = rhs.graceWindow;
     jsonOutput = rhs.jsonOutput;
     maxChunkSizeMB = rhs.maxChunkSizeMB;
+    tagOverrider = rhs.tagOverrider ? rhs.tagOverrider->clone() : nullptr;
     mergeStreams = rhs.mergeStreams;
-    tagOverrider.reset();
-    if (rhs.tagOverrider) {
-      TagOverrider& thisTagOverrider = getTagOverrider();
-      thisTagOverrider.fileTags = rhs.tagOverrider->fileTags;
-      thisTagOverrider.streamTags = rhs.tagOverrider->streamTags;
-    }
+    preallocateIndex = rhs.preallocateIndex;
+    failOnReadErrors = rhs.failOnReadErrors;
+    miscParams = rhs.miscParams;
+    outRecordCopiedCount = 0;
+    outIssueCount = 0;
+    outResultText.clear();
+    outUri.clear();
+    userCompressionPreset = rhs.userCompressionPreset;
+    defaultCompressionPreset = rhs.defaultCompressionPreset;
   }
   return *this;
 }

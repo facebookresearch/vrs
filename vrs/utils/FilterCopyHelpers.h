@@ -36,8 +36,17 @@ struct TagOverrider {
   map<string, string> fileTags;
   map<StreamId, map<string, string>> streamTags;
 
+  TagOverrider() = default;
+  TagOverrider(const TagOverrider&) = default;
+  TagOverrider(TagOverrider&&) = default;
+  TagOverrider& operator=(const TagOverrider&) = default;
+  TagOverrider& operator=(TagOverrider&&) = default;
   virtual ~TagOverrider() = default;
   virtual void overrideTags(RecordFileWriter& writer) const;
+  /// Copy this tag overrider, as copying CopyOptions does. Subclasses must override clone().
+  virtual unique_ptr<TagOverrider> clone() const {
+    return std::make_unique<TagOverrider>(*this);
+  }
 };
 
 // Optional parameters for copy (or merge) operations, to override defaults
@@ -45,7 +54,10 @@ struct CopyOptions {
   CopyOptions() = default;
   explicit CopyOptions(bool showProgress) : showProgress{showProgress} {}
   CopyOptions(const CopyOptions& rhs);
+  CopyOptions(CopyOptions&& rhs) = default;
   CopyOptions& operator=(const CopyOptions& rhs);
+  CopyOptions& operator=(CopyOptions&& rhs) = default;
+  ~CopyOptions() = default;
 
   // Compression preset of the output file. Use this method to set the user's explicit choice.
   void setCompressionPreset(CompressionPreset preset) {
@@ -61,6 +73,7 @@ struct CopyOptions {
   }
   // Get tag overrider. Use default implementation if not already specified.
   TagOverrider& getTagOverrider();
+  // Update operator= when adding a field.
   // Size of the compression threads pool. Will be limited to HW concurency.
   unsigned compressionPoolSize = std::numeric_limits<unsigned>::max();
   // Printout text output to stdout, to monitor progress
@@ -77,12 +90,26 @@ struct CopyOptions {
   bool mergeStreams = false;
   // Control if the index record should be pre-allocated early in the file (good for streaming).
   bool preallocateIndex = true;
+  // For copy/merge operations, when some source records can't be read: if set, return the first
+  // read error after copying the others, and for uploads, publish nothing. By default, the records
+  // that can be read are copied and the operation succeeds, with the count in outIssueCount.
+  // The default preserves the legacy behavior, which many pipelines rely on to salvage what can be
+  // read from damaged recordings. Strict mode is opt-in for now: the default may change later.
+  bool failOnReadErrors = false;
 
   // Additional optional parameters, eg for when RecordFilterCopier objects are created.
   FileSpec::Extras miscParams;
 
+  // Output fields, not copied: a copy starts with their default values.
   // Count the number of records copied. Set during the copy/merge operation.
   mutable uint32_t outRecordCopiedCount = 0;
+  // Number of issues the operation found, 0 meaning none: records that couldn't be read
+  // (or decoded, for decode checks), source records that couldn't be copied, or differences
+  // found by comparisons. Set by checkRecords(), copy, merge and compare operations.
+  mutable uint64_t outIssueCount = 0;
+  // Text result of operations that return a status code: check report, checksum, audio
+  // track json diagnostic. Set by the operations that document it.
+  mutable string outResultText;
   // Maybe: output URI if the destination's storage system decides where to write the file
   mutable string outUri;
 
