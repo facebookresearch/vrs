@@ -162,7 +162,10 @@ string AudioTrackExtractor::getSummary(
     double lastImageTime) {
   JDocument doc;
   JsonWrapper json{doc};
-  AudioExtractor::closeWavFile(wavFile_);
+  int closeStatus = AudioExtractor::closeWavFile(wavFile_);
+  if (closeStatus != 0 && status_.empty()) {
+    status_ = fmt::format("Can't finalize the wav file: {}", errorCodeToMessage(closeStatus));
+  }
   json.addMember("input", vrsFilePath);
   json.addMember("output", wavFilePath_);
   json.addMember("stream_id", streamId.getNumericName());
@@ -213,7 +216,7 @@ string AudioTrackExtractor::getSummary(
 }
 
 namespace {
-string writeJson(const string& jsonFilePath, const string& diagnostic, bool /*success*/) {
+int writeJson(const string& jsonFilePath, const string& diagnostic) {
   DiskFile jsonFile;
   int status{};
   if (((status = jsonFile.create(jsonFilePath)) != 0) ||
@@ -221,15 +224,20 @@ string writeJson(const string& jsonFilePath, const string& diagnostic, bool /*su
       ((status = jsonFile.close()) != 0)) {
     XR_LOGE("Can't write json diagnostic at '{}': {}", jsonFilePath, errorCodeToMessage(status));
   }
-  return diagnostic;
+  return status;
 }
 
-string failure(JDocument& doc, const string& jsonFilePath) {
-  return writeJson(jsonFilePath, jDocumentToJsonStringPretty(doc), false);
+int failure(JDocument& doc, const string& jsonFilePath, string& outResult) {
+  outResult = jDocumentToJsonStringPretty(doc);
+  writeJson(jsonFilePath, outResult);
+  return FAILURE;
 }
 } // namespace
 
-string extractAudioTrack(FilteredFileReader& filteredReader, const string& filePath) {
+int extractAudioTrack(
+    FilteredFileReader& filteredReader,
+    const string& filePath,
+    const CopyOptions& copyOptions) {
   const string wavFilePath = filePath + (helpers::endsWith(filePath, ".wav") ? "" : ".wav");
   const string jsonFilePath = wavFilePath + ".json";
   JDocument doc;
@@ -240,14 +248,14 @@ string extractAudioTrack(FilteredFileReader& filteredReader, const string& fileP
       int status = os::makeDirectories(folderPath);
       if (status != 0) {
         json.addMember("status", "No audio track found.");
-        return failure(doc, jsonFilePath);
+        return failure(doc, jsonFilePath, copyOptions.outResultText);
       }
     }
     if (!os::isDir(folderPath)) {
       json.addMember(
           "status",
           fmt::format("Can't write output files at {}, because something is there...", folderPath));
-      return failure(doc, jsonFilePath);
+      return failure(doc, jsonFilePath, copyOptions.outResultText);
     }
   }
   filteredReader.reader.clearStreamPlayers();
@@ -258,7 +266,7 @@ string extractAudioTrack(FilteredFileReader& filteredReader, const string& fileP
     if (filteredReader.reader.mightContainAudio(id)) {
       if (audioExtractor) {
         json.addMember("status", "Multiple audio track found.");
-        return failure(doc, jsonFilePath);
+        return failure(doc, jsonFilePath, copyOptions.outResultText);
       }
       streamId = id;
       audioExtractor = make_unique<AudioTrackExtractor>(wavFilePath, stop);
@@ -267,7 +275,7 @@ string extractAudioTrack(FilteredFileReader& filteredReader, const string& fileP
   }
   if (!audioExtractor) {
     json.addMember("status", "No audio track found.");
-    return failure(doc, jsonFilePath);
+    return failure(doc, jsonFilePath, copyOptions.outResultText);
   }
   filteredReader.iterateSafe();
   double firstImageTime = -1;
@@ -284,15 +292,20 @@ string extractAudioTrack(FilteredFileReader& filteredReader, const string& fileP
       }
     }
   }
-  return writeJson(
-      jsonFilePath,
-      audioExtractor->getSummary(
-          filteredReader.getPathOrUri(),
-          streamId,
-          filteredReader.reader.getFlavor(streamId),
-          firstImageTime,
-          lastImageTime),
-      true);
+  copyOptions.outResultText = audioExtractor->getSummary(
+      filteredReader.getPathOrUri(),
+      streamId,
+      filteredReader.reader.getFlavor(streamId),
+      firstImageTime,
+      lastImageTime);
+  const int writeStatus = writeJson(jsonFilePath, copyOptions.outResultText);
+  return audioExtractor->hasFailed() ? FAILURE : writeStatus;
+}
+
+string extractAudioTrack(FilteredFileReader& filteredReader, const string& wavFilePath) {
+  const CopyOptions copyOptions;
+  extractAudioTrack(filteredReader, wavFilePath, copyOptions);
+  return copyOptions.outResultText;
 }
 
 } // namespace vrs::utils

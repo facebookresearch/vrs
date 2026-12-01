@@ -37,6 +37,24 @@ using namespace vrs;
 void deleteChunkedFile(const string& path);
 void deleteChunkedFile(DiskFile& file);
 
+/// Make a record unreadable without changing the file's index, by setting an invalid compression
+/// type in its record header: the file opens normally, but RecordFileReader::readRecord() fails.
+/// @param path: a single-chunk VRS file, modified in place.
+/// @param recordIndex: index of the record in the file's index.
+/// @return 0 on success, or an error code.
+int corruptRecordHeader(const string& path, size_t recordIndex);
+/// Copy a single-chunk VRS file to a new temporary file, then corrupt the record header of one of
+/// its records, using corruptRecordHeader().
+/// @param path: the file to copy.
+/// @param recordIndex: index of the record to corrupt, in the file's index.
+/// @return The path of the copy, or an empty string on failure.
+string copyWithCorruptRecord(const string& path, size_t recordIndex);
+/// Same as above, for the file's first record of a type.
+/// @param path: the file to copy.
+/// @param recordType: type of the record to corrupt.
+/// @return The path of the copy, or an empty string on failure.
+string copyWithCorruptRecord(const string& path, Record::Type recordType);
+
 #if !IS_WINDOWS_PLATFORM()
 /// Make this process's writes past `size` bytes of any file come up short, as when a disk fills
 /// up. Only call this in a death test's child process. The limit applies to the file gtest

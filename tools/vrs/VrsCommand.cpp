@@ -88,6 +88,15 @@ ENUM_STRING_CONVERTER(Command, sCommands, Command::None);
 
 const RecordFileInfo::Details kCopyOpsDetails = Details::MainCounters;
 
+int printCheckRecords(
+    FilteredFileReader& filteredReader,
+    const CopyOptions& copyOptions,
+    CheckType checkType) {
+  int status = checkRecordsStatus(filteredReader, copyOptions, checkType);
+  fmt::print("{}\n", copyOptions.outResultText);
+  return status;
+}
+
 struct CommandSpec {
   Command cmd;
   uint32_t maxFiles{1};
@@ -462,37 +471,40 @@ int VrsCommand::runCommands() {
       statusCode = doCopyMerge();
       break;
     case Command::Check:
-      cout << checkRecords(filteredReader, copyOptions, CheckType::Check) << "\n";
+      printCheckRecords(filteredReader, copyOptions, CheckType::Check);
       break;
     case Command::Decode:
-      cout << checkRecords(filteredReader, copyOptions, CheckType::Decode) << "\n";
+      printCheckRecords(filteredReader, copyOptions, CheckType::Decode);
       break;
     case Command::Checksum:
-      cout << checkRecords(filteredReader, copyOptions, CheckType::Checksum) << "\n";
+      printCheckRecords(filteredReader, copyOptions, CheckType::Checksum);
       break;
     case Command::Checksums:
-      cout << checkRecords(filteredReader, copyOptions, CheckType::Checksums) << "\n";
+      printCheckRecords(filteredReader, copyOptions, CheckType::Checksums);
       break;
     case Command::Hexdump:
       copyOptions.showProgress = false;
-      cout << checkRecords(filteredReader, copyOptions, CheckType::HexDump) << "\n";
+      printCheckRecords(filteredReader, copyOptions, CheckType::HexDump);
       break;
     case Command::ChecksumVerbatim:
-      cout << verbatimChecksum(filteredReader.getPathOrUri(), copyOptions.showProgress) << "\n";
+      verbatimChecksum(filteredReader.getPathOrUri(), copyOptions);
+      cout << copyOptions.outResultText << "\n";
       break;
     case Command::Compare:
       for (auto& otherFile : otherFilteredReaders) {
         cout << "Comparing with ";
         if (openOtherVrsFile(otherFile, cmdSpec.fileDetails)) {
-          bool areSame = compareVRSfiles(filteredReader, otherFile, copyOptions);
+          const bool areSame = compareVRSfiles(filteredReader, otherFile, copyOptions) == 0 &&
+              copyOptions.outIssueCount == 0;
           cout << (areSame ? "Files are equivalent." : "Files differ.") << "\n";
         }
       }
       break;
     case Command::CompareVerbatim:
       for (auto& otherFile : otherFilteredReaders) {
-        bool areSame =
-            compareVerbatim(filteredReader.spec, otherFile.spec, copyOptions.showProgress);
+        const bool areSame =
+            compareVerbatim(filteredReader.spec, otherFile.spec, copyOptions) == 0 &&
+            copyOptions.outIssueCount == 0;
         cout << (areSame ? "Files are identical." : "Files differ.") << "\n";
       }
       break;

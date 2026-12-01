@@ -22,10 +22,13 @@
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
+
 #define DEFAULT_LOG_CHANNEL "Validation"
 #include <logging/Log.h>
 #include <logging/Verify.h>
 
+#include <vrs/FileHandlerFactory.h>
 #include <vrs/helpers/Rapidjson.hpp>
 #include <vrs/helpers/Strings.h>
 #include <vrs/helpers/Throttler.h>
@@ -162,15 +165,37 @@ class RecordChecker : public StreamPlayer {
   CheckType checkType_;
 };
 
+// The first error that prevented reading a record, and how many records couldn't be read.
+struct ReadErrors {
+  int first{};
+  uint64_t count{};
+  void add(int status) {
+    if (status != 0) {
+      first = first != 0 ? first : status;
+      count++;
+    }
+  }
+};
+
+// Read the most recent config & state records before the time range.
+void preRollRecords(FilteredFileReader& reader, ReadErrors& inOutReadErrors) {
+  reader.preRollConfigAndState(
+      [&inOutReadErrors](
+          RecordFileReader& recordFileReader, const IndexRecord::RecordInfo& record) {
+        inOutReadErrors.add(recordFileReader.readRecord(record));
+        return true;
+      });
+}
+
+// Read records until one fails, or until a preroll record failed.
 bool iterateChecker(
     FilteredFileReader& reader,
     size_t& outDecodedRecords,
-    bool& outNoError,
+    ReadErrors& inOutReadErrors,
     ThrottledWriter* throttledWriter,
     double& outDuration,
     double& outCpuTime) {
   outDecodedRecords = 0;
-  outNoError = true;
   if (!reader.timeRangeValid()) {
     cerr << "Time Range invalid: " << reader.getTimeConstraintDescription() << "\n";
     reader.reader.clearStreamPlayers();
@@ -180,11 +205,11 @@ bool iterateChecker(
   double beforeTime = os::getTimestampSec();
   double beforeCpu = os::getTotalProcessCpuTime();
   reader.iterateAdvanced(
-      [&outDecodedRecords, &outNoError](
+      [&outDecodedRecords, &inOutReadErrors](
           RecordFileReader& recordFileReader, const IndexRecord::RecordInfo& record) {
-        outNoError &= (recordFileReader.readRecord(record) == 0);
+        inOutReadErrors.add(recordFileReader.readRecord(record));
         outDecodedRecords++;
-        return outNoError;
+        return inOutReadErrors.first == 0;
       },
       throttledWriter);
   reader.reader.clearStreamPlayers();
@@ -304,7 +329,7 @@ class DecodeChecker : public VideoRecordFormatStreamPlayer {
   bool processSuccess{false};
 };
 
-string decodeValidation(FilteredFileReader& filteredReader, const CopyOptions& copyOptions) {
+int decodeValidation(FilteredFileReader& filteredReader, const CopyOptions& copyOptions) {
   uint32_t decodeErrorCount{0};
   uint32_t imageCount{0};
   filteredReader.reader.clearStreamPlayers();
@@ -316,21 +341,23 @@ string decodeValidation(FilteredFileReader& filteredReader, const CopyOptions& c
 
   double startTimestamp{}, endTimestamp{};
   filteredReader.getConstrainedTimeRange(startTimestamp, endTimestamp);
-  filteredReader.preRollConfigAndState(); // make sure to copy most recent config & state records
+  ReadErrors readErrors;
+  preRollRecords(filteredReader, readErrors);
 
   ThrottledWriter throttledWriter(copyOptions);
   throttledWriter.initTimeRange(startTimestamp, endTimestamp, &filteredReader.reader);
 
   size_t readRecordCount = 0;
-  bool noError = true;
   double timeSpent = 0;
   double cpuTime = 0;
   if (!iterateChecker(
-          filteredReader, readRecordCount, noError, &throttledWriter, timeSpent, cpuTime)) {
-    return "<invalid timerange>";
+          filteredReader, readRecordCount, readErrors, &throttledWriter, timeSpent, cpuTime)) {
+    copyOptions.outResultText = "<invalid timerange>";
+    return INVALID_RANGE;
   }
   throttledWriter.closeFile();
-
+  const bool noError = readErrors.first == 0;
+  copyOptions.outIssueCount = decodeErrorCount + readErrors.count;
   size_t decodedCount =
       readRecordCount >= decodeErrorCount ? readRecordCount - decodeErrorCount : 0;
   double successRate = decodedCount * 100. / readRecordCount;
@@ -338,33 +365,37 @@ string decodeValidation(FilteredFileReader& filteredReader, const CopyOptions& c
     double duration = endTimestamp - startTimestamp;
     double mbPerSec =
         duration > 0 ? filteredReader.reader.getTotalSourceSize() / (duration * 1024 * 1024) : -1;
-    return asJson(noError, readRecordCount, duration, mbPerSec, decodedCount, successRate);
-  }
-  if (noError && decodeErrorCount == 0) {
-    return fmt::format(
+    copyOptions.outResultText =
+        asJson(noError, readRecordCount, duration, mbPerSec, decodedCount, successRate);
+  } else if (copyOptions.outIssueCount == 0) {
+    copyOptions.outResultText = fmt::format(
         "Decoded {} records, {} images, in {} wall clock time and {} CPU time, no errors.",
         decodedCount,
         imageCount,
         helpers::humanReadableDuration(timeSpent),
         helpers::humanReadableDuration(cpuTime));
+  } else {
+    copyOptions.outResultText = fmt::format(
+        "Failure! Decoded {} records out of {}, {:.2f}% good.",
+        decodedCount,
+        readRecordCount,
+        successRate);
   }
-  return fmt::format(
-      "Failure! Decoded {} records out of {}, {:.2f}% good.",
-      decodedCount,
-      readRecordCount,
-      successRate);
+  return SUCCESS;
 }
 
 } // namespace
 
 namespace vrs::utils {
 
-string checkRecords(
+int checkRecordsStatus(
     FilteredFileReader& filteredReader,
     const CopyOptions& copyOptions,
     CheckType checkType) {
+  copyOptions.outResultText.clear();
+  copyOptions.outIssueCount = 0;
   if (!filteredReader.reader.isOpened()) {
-    return {};
+    return NO_FILE_OPEN;
   }
   filteredReader.reader.clearStreamPlayers();
   if (checkType == CheckType::Decode) {
@@ -382,21 +413,23 @@ string checkRecords(
 
   double startTimestamp{}, endTimestamp{};
   filteredReader.getConstrainedTimeRange(startTimestamp, endTimestamp);
-  filteredReader.preRollConfigAndState(); // make sure to copy most recent config & state records
+  ReadErrors readErrors;
+  preRollRecords(filteredReader, readErrors);
 
   ThrottledWriter throttledWriter(copyOptions);
   throttledWriter.initTimeRange(startTimestamp, endTimestamp, &filteredReader.reader);
 
   size_t decodedCount = 0;
-  bool noError = true;
   double timeSpent = 0;
   double cpuTime = 0;
   if (!iterateChecker(
-          filteredReader, decodedCount, noError, &throttledWriter, timeSpent, cpuTime)) {
-    return "<invalid timerange>";
+          filteredReader, decodedCount, readErrors, &throttledWriter, timeSpent, cpuTime)) {
+    copyOptions.outResultText = "<invalid timerange>";
+    return INVALID_RANGE;
   }
   throttledWriter.closeFile();
-
+  const bool noError = readErrors.first == 0;
+  copyOptions.outIssueCount = readErrors.count;
   if (noError && checkType != CheckType::Check) {
     stringstream ss;
     map<string, string> checksums;
@@ -458,10 +491,12 @@ string checkRecords(
     sum.ingest(checksum(ids));
     if (copyOptions.jsonOutput) {
       checksums["checksum"] = sum.digestToString();
-      return mapAsJson(checksums);
+      copyOptions.outResultText = mapAsJson(checksums);
+    } else {
+      ss << sum.digestToString();
+      copyOptions.outResultText = ss.str();
     }
-    ss << sum.digestToString();
-    return ss.str();
+    return SUCCESS;
   }
   size_t recordCount = filteredReader.reader.getIndex().size();
   double successRate = decodedCount * 100. / recordCount;
@@ -469,19 +504,29 @@ string checkRecords(
     double duration = endTimestamp - startTimestamp;
     double mbPerSec =
         duration > 0 ? filteredReader.reader.getTotalSourceSize() / (duration * 1024 * 1024) : -1;
-    return asJson(noError, recordCount, duration, mbPerSec, decodedCount, successRate);
-  }
-  if (noError) {
-    return fmt::format(
+    copyOptions.outResultText =
+        asJson(noError, recordCount, duration, mbPerSec, decodedCount, successRate);
+  } else if (noError) {
+    copyOptions.outResultText = fmt::format(
         "Checked {} records in {}, no errors.",
         decodedCount,
         helpers::humanReadableDuration(timeSpent));
+  } else {
+    copyOptions.outResultText = fmt::format(
+        "Failure! Checked {} records out of {}, {:.2f}% good.",
+        decodedCount,
+        recordCount,
+        successRate);
   }
-  return fmt::format(
-      "Failure! Checked {} records out of {}, {:.2f}% good.",
-      decodedCount,
-      recordCount,
-      successRate);
+  return checkType == CheckType::Check ? SUCCESS : readErrors.first;
+}
+
+string checkRecords(
+    FilteredFileReader& filteredReader,
+    const CopyOptions& copyOptions,
+    CheckType checkType) {
+  checkRecordsStatus(filteredReader, copyOptions, checkType);
+  return copyOptions.outResultText;
 }
 
 string recordsChecksum(const string& path, bool showProgress) {
@@ -490,33 +535,46 @@ string recordsChecksum(const string& path, bool showProgress) {
   if (status != 0) {
     return fmt::format("Error {}: {}", status, errorCodeToMessage(status));
   }
-  return checkRecords(reader, CopyOptions(showProgress), CheckType::Checksum);
+  CopyOptions copyOptions(showProgress);
+  checkRecordsStatus(reader, copyOptions, CheckType::Checksum);
+  return copyOptions.outResultText;
 }
 
-string verbatimChecksum(const string& path, bool showProgress) {
+int verbatimChecksum(const string& path, const CopyOptions& copyOptions) {
   const char* kStatus = "Calculating ";
-  const char* kReset = showProgress ? kResetCurrentLine : "";
-  unique_ptr<FileHandler> file = FileHandler::makeOpen(path);
-  if (!file) {
-    return "<file open error>";
+  const char* kReset = copyOptions.showProgress ? kResetCurrentLine : "";
+  unique_ptr<FileHandler> file;
+  int status = FileHandlerFactory::getInstance().delegateOpen(path, file);
+  if (status != 0) {
+    XR_LOGE("Could not open '{}': {}", path, errorCodeToMessage(status));
+    copyOptions.outResultText = "<file open error>";
+    return status;
   }
   XXH64Digester digester;
   size_t totalSize = static_cast<size_t>(file->getTotalSize());
   vector<char> buffer;
   for (size_t offset = 0; offset < totalSize; offset += kDownloadChunkSize) {
     size_t length = min<size_t>(kDownloadChunkSize, totalSize - offset);
-    printProgress(kStatus, offset + length / 4, totalSize, showProgress);
+    printProgress(kStatus, offset + length / 4, totalSize, copyOptions.showProgress);
     buffer.resize(length);
     int error = file->read(buffer.data(), length);
     if (error == 0) {
       digester.ingest(buffer);
     } else {
       cerr << kReset << "Read file error: " << errorCodeToMessage(error) << ".\n";
-      return "<read error>";
+      copyOptions.outResultText = "<read error>";
+      return error;
     }
   }
   cout << kReset;
-  return digester.digestToString();
+  copyOptions.outResultText = digester.digestToString();
+  return SUCCESS;
+}
+
+string verbatimChecksum(const string& path, bool showProgress) {
+  const CopyOptions copyOptions(showProgress);
+  verbatimChecksum(path, copyOptions);
+  return copyOptions.outResultText;
 }
 
 static void buildIdMap(
@@ -678,12 +736,12 @@ class RecordMaster : public StreamPlayer {
  public:
   RecordMaster(
       atomic<int>& diffCounter,
-      bool& noError,
+      ReadErrors& readErrors,
       StreamId matchingId,
       RecordFileReader& matchingReader,
       RecordHolder* holder)
       : diffCounter_{diffCounter},
-        noError_{noError},
+        readErrors_{readErrors},
         id_{matchingId},
         reader_{matchingReader},
         holder_{holder},
@@ -711,8 +769,9 @@ class RecordMaster : public StreamPlayer {
     if (typeIndex < index_.size() && index_[typeIndex]->timestamp <= record.timestamp &&
         index_[typeIndex]->recordType == record.recordType) {
       // found a match, read that record & compare the buffers
-      if (reader_.readRecord(*index_[typeIndex]) != 0) {
-        noError_ = false;
+      int status = reader_.readRecord(*index_[typeIndex]);
+      if (status != 0) {
+        readErrors_.add(status);
         cerr << "Record " << record.streamId.getNumericName() << " t: " << fixed << setprecision(3)
              << record.timestamp << " " << toString(record.recordType)
              << " Error while reading the record.\n";
@@ -741,7 +800,7 @@ class RecordMaster : public StreamPlayer {
 
  private:
   atomic<int>& diffCounter_;
-  bool& noError_;
+  ReadErrors& readErrors_;
   StreamId id_;
   RecordFileReader& reader_;
   RecordHolder* holder_;
@@ -753,12 +812,18 @@ class RecordMaster : public StreamPlayer {
 
 } // namespace
 
-bool compareVRSfiles(
+int compareVRSfiles(
     FilteredFileReader& first,
     FilteredFileReader& second,
     const CopyOptions& copyOptions) {
+  copyOptions.outIssueCount = 0;
   double startTimestamp{}, endTimestamp{};
   first.getConstrainedTimeRange(startTimestamp, endTimestamp);
+  if (!first.timeRangeValid()) {
+    fmt::print(stderr, "Time Range invalid: {}\n", first.getTimeConstraintDescription());
+    return INVALID_RANGE;
+  }
+  // No stream player is attached yet, so this preroll reads no record and can't hit a read error.
   first.preRollConfigAndState(); // make sure to copy most recent config & state records
 
   ThrottledWriter throttledWriter(copyOptions);
@@ -767,12 +832,12 @@ bool compareVRSfiles(
   map<StreamId, StreamId> idMap;
   if (!buildIdMap(first, second, idMap)) {
     cerr << "Streams don't match.\n";
-    return false;
+    copyOptions.outIssueCount = 1;
+    return SUCCESS;
   }
-  bool match = true;
   if (first.reader.getTags() != second.reader.getTags()) {
     cerr << "File tags don't match.\n";
-    match = false;
+    copyOptions.outIssueCount++;
   }
   for (auto ids : idMap) {
     const StreamTags& firstTags = first.reader.getTags(ids.first);
@@ -780,21 +845,21 @@ bool compareVRSfiles(
     if (firstTags.vrs != secondTags.vrs) {
       cerr << "The VRS tags of the stream " << ids.first.getNumericName() << '/'
            << ids.second.getNumericName() << " don't match.\n";
-      match = false;
+      copyOptions.outIssueCount++;
     }
     if (firstTags.user != secondTags.user) {
       cerr << "The user tags of the stream " << ids.first.getNumericName() << '/'
            << ids.second.getNumericName() << " don't match.\n";
-      match = false;
+      copyOptions.outIssueCount++;
     }
   }
-  if (!match) {
-    return false;
+  if (copyOptions.outIssueCount > 0) {
+    return SUCCESS;
   }
   first.reader.clearStreamPlayers();
   second.reader.clearStreamPlayers();
   atomic<int> diffCounter{0};
-  bool noError = true;
+  ReadErrors readErrors;
   vector<unique_ptr<RecordHolder>> holders;
   vector<unique_ptr<RecordMaster>> checkers;
   for (const auto& iter : idMap) {
@@ -802,43 +867,47 @@ bool compareVRSfiles(
     second.reader.setStreamPlayer(iter.second, holders.back().get());
     checkers.emplace_back(
         make_unique<RecordMaster>(
-            diffCounter, noError, iter.second, second.reader, holders.back().get()));
+            diffCounter, readErrors, iter.second, second.reader, holders.back().get()));
     first.reader.setStreamPlayer(iter.first, checkers.back().get());
   }
   size_t decodedCount = 0;
   double timeSpent = 0;
   double cpuTime = 0;
   const bool rangeValid =
-      iterateChecker(first, decodedCount, noError, &throttledWriter, timeSpent, cpuTime);
+      iterateChecker(first, decodedCount, readErrors, &throttledWriter, timeSpent, cpuTime);
   second.reader.clearStreamPlayers();
   if (!rangeValid) {
-    return false;
+    return INVALID_RANGE;
   }
-  if (!noError) {
+  if (readErrors.first != 0) {
     cerr << "Errors happened while reading the files\n";
   }
   throttledWriter.closeFile();
-  return noError && diffCounter == 0;
+  copyOptions.outIssueCount = diffCounter;
+  return readErrors.first;
 }
 
-bool compareVerbatim(const FileSpec& first, const FileSpec& second, bool showProgress) {
+int compareVerbatim(const FileSpec& first, const FileSpec& second, const CopyOptions& copyOptions) {
+  copyOptions.outIssueCount = 0;
+  const bool showProgress = copyOptions.showProgress;
   const char* kStatus = "Comparing ";
   const char* kReset = showProgress ? kResetCurrentLine : "";
   unique_ptr<FileHandler> source = make_unique<DiskFile>();
   int status = source->openSpec(first);
   if (status != 0) {
     cerr << "Can't open source file to compare: " << errorCodeToMessage(status) << ".\n";
-    return false;
+    return status;
   }
   unique_ptr<FileHandler> dest = make_unique<DiskFile>();
   if ((status = dest->openSpec(second)) != 0) {
     cerr << "Can't open second file to compare: " << errorCodeToMessage(status) << ".\n";
-    return false;
+    return status;
   }
   if (source->getTotalSize() != dest->getTotalSize()) {
     cout << "The files have different sizes: " << source->getTotalSize() << " vs. "
          << dest->getTotalSize() << " bytes.\n";
-    return false;
+    copyOptions.outIssueCount = 1;
+    return SUCCESS;
   }
   size_t totalSize = static_cast<size_t>(source->getTotalSize());
   vector<char> srcBuffer, dstBuffer;
@@ -857,19 +926,20 @@ bool compareVerbatim(const FileSpec& first, const FileSpec& second, bool showPro
           const size_t kLineSize = 16; // How many bytes per line
           const bool kPrintAscii = true;
           printDifferences(srcBuffer, dstBuffer, kLineSize, kPrintAscii);
-          return false;
+          copyOptions.outIssueCount = 1;
+          return SUCCESS;
         }
       } else {
         cerr << kReset << "Read file error: " << errorCodeToMessage(error) << ".\n";
-        return false;
+        return error;
       }
     } else {
       cerr << kReset << "Read file error: " << errorCodeToMessage(error) << ".\n";
-      return false;
+      return error;
     }
   }
   cerr << kReset;
-  return true;
+  return SUCCESS;
 }
 
 } // namespace vrs::utils

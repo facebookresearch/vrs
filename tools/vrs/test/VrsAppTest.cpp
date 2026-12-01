@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <sstream>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -26,6 +28,7 @@
 #include <test_helpers/GTestMacros.h>
 #include <vrs/RecordFileReader.h>
 #include <vrs/os/Utils.h>
+#include <vrs/test/helpers/VRSTestsHelpers.h>
 #include <vrs/utils/Validation.h>
 #include <vrs/utils/cli/DataExtraction.h>
 
@@ -47,7 +50,8 @@ string checkVRSFile(VrsCommand& command, CheckType checkType = CheckType::Checks
     return "";
   }
   command.applyFilters(command.filteredReader);
-  return checkRecords(command.filteredReader, options, checkType);
+  EXPECT_EQ(checkRecordsStatus(command.filteredReader, options, checkType), 0);
+  return options.outResultText;
 }
 
 string checkVRSFile(const string& path, CheckType checkType = CheckType::Checksums) {
@@ -439,4 +443,92 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioAfterWavCreationFailure)) {
   }
   removeFolder(folder);
   removeFolder(blockedFolder);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(checkRecordsCountsIssues)) {
+  const string corruptFile = vrs::test::copyWithCorruptRecord(getSampleFile(), Record::Type::DATA);
+  ASSERT_FALSE(corruptFile.empty());
+  FilteredFileReader corrupt(corruptFile);
+  ASSERT_EQ(corrupt.openFile({}), 0);
+  CopyOptions options{false};
+  EXPECT_EQ(checkRecordsStatus(corrupt, options, CheckType::Check), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_NE(options.outResultText.find("Failure!"), string::npos);
+  EXPECT_EQ(checkRecordsStatus(corrupt, options, CheckType::Decode), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_NE(checkRecordsStatus(corrupt, options, CheckType::Checksum), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  FilteredFileReader intact(getSampleFile());
+  ASSERT_EQ(intact.openFile({}), 0);
+  EXPECT_EQ(checkRecordsStatus(intact, options, CheckType::Decode), 0);
+  EXPECT_EQ(options.outIssueCount, 0);
+  EXPECT_NE(options.outResultText.find("no errors"), string::npos);
+  options.outIssueCount = 1;
+  intact.setMinTime(10, false);
+  intact.setMaxTime(5, false);
+  EXPECT_EQ(checkRecordsStatus(intact, options, CheckType::Check), INVALID_RANGE);
+  EXPECT_EQ(options.outIssueCount, 0);
+  os::remove(corruptFile);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(compareCountsIssues)) {
+  const string sampleFile = getSampleFile();
+  FilteredFileReader first(sampleFile);
+  ASSERT_EQ(first.openFile({}), 0);
+  FilteredFileReader same(sampleFile);
+  ASSERT_EQ(same.openFile({}), 0);
+  CopyOptions options{false};
+  options.outIssueCount = 1;
+  EXPECT_EQ(compareVRSfiles(first, same, options), 0);
+  EXPECT_EQ(options.outIssueCount, 0);
+  FilteredFileReader other(os::pathJoin(getTestDataDir(), "VRS_Files/simulated.vrs"));
+  ASSERT_EQ(other.openFile({}), 0);
+  EXPECT_EQ(compareVRSfiles(first, other, options), 0);
+  EXPECT_GT(options.outIssueCount, 0);
+  EXPECT_EQ(compareVerbatim(first.spec, same.spec, options), 0);
+  EXPECT_EQ(options.outIssueCount, 0);
+  EXPECT_EQ(compareVerbatim(first.spec, other.spec, options), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_EQ(verbatimChecksum(sampleFile, options), 0);
+  EXPECT_FALSE(options.outResultText.empty());
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(checkPrerollReadError)) {
+  // With a time range, checks first read the configuration records that precede it.
+  const string corruptFile =
+      vrs::test::copyWithCorruptRecord(getSampleFile(), Record::Type::CONFIGURATION);
+  ASSERT_FALSE(corruptFile.empty());
+  FilteredFileReader corrupt(corruptFile);
+  ASSERT_EQ(corrupt.openFile({}), 0);
+  corrupt.setMinTime(0.5, true);
+  CopyOptions options{false};
+  EXPECT_EQ(checkRecordsStatus(corrupt, options, CheckType::Check), 0);
+  EXPECT_EQ(options.outIssueCount, 1);
+  EXPECT_NE(checkRecordsStatus(corrupt, options, CheckType::Checksums), 0);
+  EXPECT_EQ(checkRecordsStatus(corrupt, options, CheckType::Decode), 0);
+  EXPECT_GE(options.outIssueCount, 1);
+  // Each preroll record that can't be read counts as an issue.
+  const vector<IndexRecord::RecordInfo> index = corrupt.reader.getIndex();
+  corrupt.reader.closeFile();
+  const auto isConfiguration = [](const IndexRecord::RecordInfo& record) {
+    return record.recordType == Record::Type::CONFIGURATION;
+  };
+  const auto firstConfiguration = find_if(index.begin(), index.end(), isConfiguration);
+  ASSERT_NE(firstConfiguration, index.end());
+  const auto otherConfiguration =
+      find_if(index.begin(), index.end(), [&](const IndexRecord::RecordInfo& record) {
+        return isConfiguration(record) && record.streamId != firstConfiguration->streamId;
+      });
+  ASSERT_NE(otherConfiguration, index.end());
+  ASSERT_EQ(
+      vrs::test::corruptRecordHeader(
+          corruptFile, static_cast<size_t>(otherConfiguration - index.begin())),
+      0);
+  FilteredFileReader twoCorrupt(corruptFile);
+  ASSERT_EQ(twoCorrupt.openFile({}), 0);
+  twoCorrupt.setMinTime(0.5, true);
+  EXPECT_EQ(checkRecordsStatus(twoCorrupt, options, CheckType::Check), 0);
+  EXPECT_EQ(options.outIssueCount, 2);
+  twoCorrupt.reader.closeFile();
+  os::remove(corruptFile);
 }

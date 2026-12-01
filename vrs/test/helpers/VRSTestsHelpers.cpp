@@ -22,6 +22,8 @@
 
 #include <array>
 #include <csignal>
+#include <cstddef>
+#include <fstream>
 
 #include <gtest/gtest.h>
 
@@ -31,6 +33,7 @@
 #include <test_helpers/GTestMacros.h>
 
 #include <vrs/FileCache.h>
+#include <vrs/FileFormat.h>
 #include <vrs/StreamPlayer.h>
 #include <vrs/os/Time.h>
 #include <vrs/os/Utils.h>
@@ -40,6 +43,79 @@ using namespace vrs;
 using namespace vrs::test;
 
 namespace vrs::test {
+
+int corruptRecordHeader(const string& path, size_t recordIndex) {
+  int64_t recordOffset = 0;
+  {
+    RecordFileReader reader;
+    int status = reader.openFile(path);
+    if (status != 0) {
+      return status;
+    }
+    const auto& index = reader.getIndex();
+    if (recordIndex >= index.size()) {
+      return INVALID_PARAMETER;
+    }
+    recordOffset = index[recordIndex].fileOffset;
+  }
+  fstream file(path, ios::in | ios::out | ios::binary);
+  if (!file.is_open()) {
+    return FAILURE;
+  }
+  // Any value past the last CompressionType value
+  const char kInvalidCompressionType = 9;
+  file.seekp(recordOffset + offsetof(FileFormat::RecordHeader, compressionType));
+  file.put(kInvalidCompressionType);
+  return file.good() ? SUCCESS : FAILURE;
+}
+
+namespace {
+
+string copyToTempFile(const string& path) {
+  string copyPath = os::getUniquePath(os::getTempFolder() + "corrupt_record") + ".vrs";
+  ifstream source(path, ios::binary);
+  ofstream copy(copyPath, ios::binary);
+  copy << source.rdbuf();
+  if (!copy.good()) {
+    os::remove(copyPath);
+    return {};
+  }
+  return copyPath;
+}
+
+// Index of the first record of a type, or the index's size if there is none.
+size_t getFirstRecordIndex(const string& path, Record::Type recordType) {
+  RecordFileReader reader;
+  if (reader.openFile(path) != 0) {
+    return 0;
+  }
+  const auto& index = reader.getIndex();
+  size_t recordIndex = 0;
+  while (recordIndex < index.size() && index[recordIndex].recordType != recordType) {
+    recordIndex++;
+  }
+  return recordIndex;
+}
+
+string
+copyWithCorruption(const string& path, size_t recordIndex, int (*corrupt)(const string&, size_t)) {
+  string copyPath = copyToTempFile(path);
+  if (!copyPath.empty() && corrupt(copyPath, recordIndex) != 0) {
+    os::remove(copyPath);
+    return {};
+  }
+  return copyPath;
+}
+
+} // namespace
+
+string copyWithCorruptRecord(const string& path, size_t recordIndex) {
+  return copyWithCorruption(path, recordIndex, corruptRecordHeader);
+}
+
+string copyWithCorruptRecord(const string& path, Record::Type recordType) {
+  return copyWithCorruption(path, getFirstRecordIndex(path, recordType), corruptRecordHeader);
+}
 
 const FileConfig& getClassicFileConfig() {
   static const FileConfig sClassicFileConfig(30, 100);

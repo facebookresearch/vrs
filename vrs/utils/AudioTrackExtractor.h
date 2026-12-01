@@ -34,6 +34,10 @@ class AudioTrackExtractor : public RecordFormatStreamPlayer {
   bool onAudioRead(const CurrentRecord& record, size_t, const ContentBlock& audioBlock) override;
   bool onUnsupportedBlock(const CurrentRecord& record, size_t, const ContentBlock& cb) override;
 
+  /// True if extraction stopped on an error, which the summary's status describes.
+  bool hasFailed() const {
+    return !status_.empty();
+  }
   string getSummary(
       const string& vrsFilePath,
       StreamId streamId,
@@ -86,6 +90,19 @@ class AudioTrackExtractor : public RecordFormatStreamPlayer {
   string firstAudioBlockSpec_;
 };
 
+/// Extract a recording's audio track to a WAV file, with a json diagnostic file next to it.
+/// @param filteredReader: source recording, with its record filters.
+/// @param wavFilePath: path of the WAV file to write. The ".wav" extension is added if missing.
+/// @param copyOptions: copyOptions.outResultText is set to the json diagnostic, also on failure.
+/// Other parameters are not applicable.
+/// @return 0 on success, or a non-zero error code if no audio track could be extracted, extraction
+/// stopped on an error (see the json diagnostic's status), or the json diagnostic file couldn't be
+/// written.
+int extractAudioTrack(
+    FilteredFileReader& filteredReader,
+    const string& wavFilePath,
+    const CopyOptions& copyOptions);
+/// Temporary: removed once the callers outside VRS have moved to the signature above.
 string extractAudioTrack(FilteredFileReader& filteredReader, const string& wavFilePath);
 
 } // namespace vrs::utils
