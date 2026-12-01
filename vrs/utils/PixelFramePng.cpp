@@ -432,8 +432,9 @@ int PixelFrame::writeAsPng(const string& filename, vector<uint8_t>* outBuffer) c
   if (outBuffer == nullptr) {
     file = os::fileOpen(filename, "wb");
     if (file == nullptr) {
+      const int error = errno != 0 ? errno : FAILURE;
       XR_LOGE("Can't create file '{}'", filename);
-      return errno != 0 ? errno : FAILURE;
+      return error;
     }
     png_init_io(pngStruct, file);
   } else {
@@ -500,8 +501,10 @@ int PixelFrame::writeAsPng(const string& filename, vector<uint8_t>* outBuffer) c
   png_destroy_write_struct(&pngStruct, &pngInfo);
 
   if (outBuffer == nullptr) {
-    if (file != nullptr) {
-      os::fileClose(file);
+    if (file != nullptr && os::fileClose(file) != 0) {
+      const int error = errno != 0 ? errno : FAILURE;
+      XR_LOGE("Can't finish writing '{}'", filename);
+      return error;
     }
   } else {
     memBuffer.getData(*outBuffer);

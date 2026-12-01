@@ -452,7 +452,7 @@ Extraction commands also support filters. For example, this command extracts ima
 vrs extract-images file.vrs --to image-folder + 200-1 --before +10 --decimate 200-1 1
 ```
 
-Records that can't be read are skipped with a warning, and extraction succeeds. With `--fail-on-read-errors`, the extraction still extracts every record it can read, then fails with exit status 2.
+Records that can't be read are skipped with a warning, and extraction succeeds. With `--fail-on-read-errors`, the extraction still extracts every record it can read, then fails with exit status 2. Files that can't be written always make extractions fail with exit status 2.
 
 ## Copy Operation
 

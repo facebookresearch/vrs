@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include <vrs/helpers/JobQueue.h>
 #include <vrs/utils/PixelFrame.h>
 #include <vrs/utils/VideoRecordFormatStreamPlayer.h>
@@ -60,11 +62,18 @@ class ImageNamer {
 class ImageExtractor : public utils::VideoRecordFormatStreamPlayer {
  public:
   ImageExtractor(const string& folderPath, uint32_t& counter, bool extractImagesRaw);
+  /// @param imageNamer: names the image files.
+  /// @param folderPath: folder where to write the image files.
+  /// @param counter: incremented for each image file written or queued for writing.
+  /// @param extractImagesRaw: save raw images as ".raw" files, rather than converting them to png.
+  /// @param writeErrorCounter: if not null, incremented for each image file that couldn't be
+  /// written. png files are written by a thread pool, which the destructor waits for.
   ImageExtractor(
       ImageNamer& imageNamer,
       const string& folderPath,
       uint32_t& counter,
-      bool extractImagesRaw);
+      bool extractImagesRaw,
+      std::atomic<uint32_t>* writeErrorCounter = nullptr);
   ~ImageExtractor() override;
 
   bool onDataLayoutRead(const CurrentRecord& r, size_t idx, DataLayout& dl) override;
@@ -84,6 +93,7 @@ class ImageExtractor : public utils::VideoRecordFormatStreamPlayer {
   uint32_t& imageFileCounter_;
   uint32_t imageCounter_ = 0;
   const bool extractImagesRaw_;
+  std::atomic<uint32_t>* writeErrorCounter_;
   bool canDecodeCustomCodec_ = true;
 };
 

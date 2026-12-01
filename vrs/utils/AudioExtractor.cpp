@@ -142,15 +142,27 @@ int AudioExtractor::closeWavFile(DiskFile& inFile) {
   return inFile.close();
 }
 
-AudioExtractor::AudioExtractor(string folderPath, StreamId id, uint32_t& counter)
+AudioExtractor::AudioExtractor(
+    string folderPath,
+    StreamId id,
+    uint32_t& counter,
+    uint32_t* writeErrorCounter)
     : folderPath_{std::move(folderPath)},
       id_{id},
       cumulativeOutputAudioFileCount_{counter},
+      writeErrorCounter_{writeErrorCounter},
       currentAudioContentBlockSpec_{AudioFormat::UNDEFINED} {}
 
 AudioExtractor::~AudioExtractor() {
   // Need to write header size before closing file
-  closeWavFile(currentWavFile_);
+  countWriteError(closeWavFile(currentWavFile_));
+}
+
+int AudioExtractor::countWriteError(int status) {
+  if (status != 0 && writeErrorCounter_ != nullptr) {
+    (*writeErrorCounter_)++;
+  }
+  return status;
 }
 
 bool AudioExtractor::onAudioRead(const CurrentRecord& record, size_t, const ContentBlock& cb) {
@@ -184,9 +196,9 @@ bool AudioExtractor::onAudioRead(const CurrentRecord& record, size_t, const Cont
   if (!currentWavFile_.isOpened() ||
       !currentAudioContentBlockSpec_.isCompatibleWith(audioBlockSpec) ||
       currentWavFile_.getPos() + audioBytes.size() >= kMaxWavFileSize) {
-    closeWavFile(currentWavFile_);
+    countWriteError(closeWavFile(currentWavFile_));
 
-    VERIFY_SUCCESS(os::makeDirectories(folderPath_));
+    VERIFY_SUCCESS(countWriteError(os::makeDirectories(folderPath_)));
     string path = fmt::format(
         "{}/{}-{:04}-{:.3f}.wav",
         folderPath_,
@@ -200,7 +212,7 @@ bool AudioExtractor::onAudioRead(const CurrentRecord& record, size_t, const Cont
          << static_cast<int>(audioBlockSpec.getBitsPerSample()) << " bits per sample, "
          << static_cast<int>(audioBlockSpec.getSampleFrameStride())
          << " bytes sample frame stride.\n";
-    if (!VERIFY_SUCCESS(createWavFile(path, audioBlockSpec, currentWavFile_))) {
+    if (!VERIFY_SUCCESS(countWriteError(createWavFile(path, audioBlockSpec, currentWavFile_)))) {
       return false;
     }
 
@@ -211,7 +223,7 @@ bool AudioExtractor::onAudioRead(const CurrentRecord& record, size_t, const Cont
     segmentSamplesCount_ = 0;
   }
 
-  VERIFY_SUCCESS(writeWavAudioData(currentWavFile_, audioBlockSpec, audioBytes));
+  VERIFY_SUCCESS(countWriteError(writeWavAudioData(currentWavFile_, audioBlockSpec, audioBytes)));
 
   // Time/sample counting validation
   if (segmentSamplesCount_ > 0) {

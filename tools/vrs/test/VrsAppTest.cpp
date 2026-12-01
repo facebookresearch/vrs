@@ -29,6 +29,7 @@
 #include <test_helpers/GTestMacros.h>
 #include <vrs/RecordFileReader.h>
 #include <vrs/RecordFormatStreamPlayer.h>
+#include <vrs/helpers/Strings.h>
 #include <vrs/os/Utils.h>
 #include <vrs/test/helpers/VRSTestsHelpers.h>
 #include <vrs/utils/IterateRecords.h>
@@ -623,6 +624,45 @@ TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioBadFolderExitCode)) {
   ofstream(notAFolder) << "Not a folder.\n";
   EXPECT_EQ(runVrs("extract-audio " + getSampleFile() + " --to " + notAFolder), kExitError);
   os::remove(notAFolder);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(extractAllWriteErrorExitCode)) {
+  const string folder = os::getUniquePath(os::getTempFolder() + "all");
+  ASSERT_EQ(runVrs("extract-all " + getSampleFile() + " --to " + folder), kExitSuccess);
+  // Folders named like the PNG files of the first extraction make their creation fail.
+  const string blockedFolder = os::getUniquePath(os::getTempFolder() + "all");
+  size_t blockedCount = 0;
+  for (const string& streamFolder : os::listDir(folder)) {
+    if (!os::isDir(streamFolder)) {
+      continue;
+    }
+    const string blockedStreamFolder = os::pathJoin(blockedFolder, os::getFilename(streamFolder));
+    for (const string& file : os::listDir(streamFolder)) {
+      if (helpers::endsWith(file, ".png")) {
+        ASSERT_EQ(os::makeDirectories(os::pathJoin(blockedStreamFolder, os::getFilename(file))), 0);
+        blockedCount++;
+      }
+    }
+  }
+  ASSERT_GT(blockedCount, 0);
+  EXPECT_EQ(runVrs("extract-all " + getSampleFile() + " --to " + blockedFolder), kExitError);
+  removeFolder(folder);
+  removeFolder(blockedFolder);
+}
+
+TEST_F(VrsAppTest, ANDROID_DISABLED(extractAudioWriteErrorExitCode)) {
+  const string folder = os::getUniquePath(os::getTempFolder() + "audio");
+  ASSERT_EQ(runVrs("extract-audio " + getSampleFile() + " --to " + folder), kExitSuccess);
+  const vector<string> wavFiles = os::listDir(folder);
+  ASSERT_FALSE(wavFiles.empty());
+  // Folders named like the WAV files make their creation fail.
+  const string blockedFolder = os::getUniquePath(os::getTempFolder() + "audio");
+  for (const string& wavFile : wavFiles) {
+    ASSERT_EQ(os::makeDirectories(os::pathJoin(blockedFolder, os::getFilename(wavFile))), 0);
+  }
+  EXPECT_EQ(runVrs("extract-audio " + getSampleFile() + " --to " + blockedFolder), kExitError);
+  removeFolder(folder);
+  removeFolder(blockedFolder);
 }
 
 TEST_F(VrsAppTest, ANDROID_DISABLED(extractReadErrorExitCode)) {

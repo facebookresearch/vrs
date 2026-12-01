@@ -103,32 +103,39 @@ bool writeRawImage(const string& path, const vector<uint8_t>& imageData) {
     return false;
   }
   fmt::print("Writing {}\n", path);
-  if (!file.write((const char*)imageData.data(), imageData.size())) {
+  file.write((const char*)imageData.data(), imageData.size());
+  file.close(); // flushes the buffered data
+  if (file.fail()) {
     XR_LOGE("Failed to write file {}", path);
     return false;
   }
-  file.close();
   return true;
 }
 
 enum JobType { SaveToPng, EndQueue };
 
 struct ImageJob {
-  explicit ImageJob(const string&& path)
-      : jobType{JobType::SaveToPng}, path{path}, frame{make_shared<PixelFrame>()} {}
+  ImageJob(const string&& path, atomic<uint32_t>* writeErrorCounter)
+      : jobType{JobType::SaveToPng},
+        path{path},
+        frame{make_shared<PixelFrame>()},
+        writeErrorCounter{writeErrorCounter} {}
   ImageJob() : jobType{EndQueue} {}
 
   void saveAsPng() {
     shared_ptr<PixelFrame> normalFrame;
     PixelFrame::normalizeFrame(frame, normalFrame, kSupportGrey16Export);
     fmt::print("Writing {}\n", path);
-    normalFrame->writeAsPng(path);
+    if (normalFrame->writeAsPng(path) != 0 && writeErrorCounter != nullptr) {
+      (*writeErrorCounter)++;
+    }
   }
 
   JobType jobType;
 
   const string path;
   shared_ptr<PixelFrame> frame;
+  atomic<uint32_t>* writeErrorCounter{};
 };
 
 class ImageProcessor {
@@ -199,11 +206,13 @@ ImageExtractor::ImageExtractor(
     ImageNamer& imageNamer,
     const string& folderPath,
     uint32_t& counter,
-    bool extractImagesRaw)
+    bool extractImagesRaw,
+    atomic<uint32_t>* writeErrorCounter)
     : imageNamer_{imageNamer},
       folderPath_{folderPath},
       imageFileCounter_{counter},
-      extractImagesRaw_(extractImagesRaw) {
+      extractImagesRaw_(extractImagesRaw),
+      writeErrorCounter_{writeErrorCounter} {
   ImageProcessor::get().startThreadPool();
 }
 
@@ -228,7 +237,8 @@ bool ImageExtractor::onImageRead(const CurrentRecord& record, size_t, const Cont
 
   if (!extractImagesRaw_ && (format == ImageFormat::RAW || format == ImageFormat::VIDEO)) {
     string filename = imageNamer_.namePngImage(id, imageCounter_, record.timestamp);
-    unique_ptr<ImageJob> job = make_unique<ImageJob>(fmt::format("{}/{}", folderPath_, filename));
+    unique_ptr<ImageJob> job =
+        make_unique<ImageJob>(fmt::format("{}/{}", folderPath_, filename), writeErrorCounter_);
     if ((format == ImageFormat::RAW &&
          PixelFrame::readRawFrame(job->frame, record.reader, ib.image())) ||
         (format == ImageFormat::VIDEO && tryToDecodeFrame(*job->frame, record, ib) == 0)) {
@@ -250,8 +260,10 @@ bool ImageExtractor::onImageRead(const CurrentRecord& record, size_t, const Cont
       return false;
     }
     if (!extractImagesRaw_ && format == ImageFormat::CUSTOM_CODEC && canDecodeCustomCodec_) {
-      unique_ptr<ImageJob> job = make_unique<ImageJob>(fmt::format(
-          "{}/{}", folderPath_, imageNamer_.namePngImage(id, imageCounter_, record.timestamp)));
+      unique_ptr<ImageJob> job = make_unique<ImageJob>(
+          fmt::format(
+              "{}/{}", folderPath_, imageNamer_.namePngImage(id, imageCounter_, record.timestamp)),
+          writeErrorCounter_);
       BufferReader reader;
       if (job->frame->readCustomCodecFrame(reader.init(imageData), ib, canDecodeCustomCodec_)) {
         imageQueue.sendJob(std::move(job));
@@ -260,7 +272,9 @@ bool ImageExtractor::onImageRead(const CurrentRecord& record, size_t, const Cont
     }
     string filename = imageNamer_.nameRawImage(ib.image(), id, imageCounter_, record.timestamp);
     string filepath = fmt::format("{}/{}", folderPath_, filename);
-    writeRawImage(filepath, imageData);
+    if (!writeRawImage(filepath, imageData) && writeErrorCounter_ != nullptr) {
+      (*writeErrorCounter_)++;
+    }
     return true;
   }
   THROTTLED_LOGW(

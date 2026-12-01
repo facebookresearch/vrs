@@ -15,7 +15,9 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -23,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <vrs/DataLayoutConventions.h>
@@ -285,3 +288,71 @@ TEST_F(CustomCodecExtractTest, DataExtractorWritesPngOrEncodedBlob) {
   ASSERT_EQ(DataExtractor::extractAll(path_, folder), 0);
   expectFiles(os::pathJoin(folder, decodable_), os::pathJoin(folder, undecodable_));
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace {
+// Make the undecodable stream's blobs symbolic links to /dev/full, where writes fail when the data
+// is flushed. The blobs are small enough to stay buffered until their file is closed.
+void blockBlobs(const string& folder, const string& streamName) {
+  ASSERT_EQ(os::makeDirectories(folder), 0);
+  for (int frame = 1; frame <= 3; frame++) {
+    const string blob = fmt::format("{}-{:05}-{}.000.custom_codec", streamName, frame, frame);
+    std::error_code error;
+    filesystem::create_symlink("/dev/full", os::pathJoin(folder, blob), error);
+    ASSERT_FALSE(error) << error.message();
+  }
+}
+} // namespace
+
+TEST_F(CustomCodecExtractTest, ImageExtractorCountsBlobsThatFailOnClose) {
+  if (!os::pathExists("/dev/full")) {
+    GTEST_SKIP() << "No /dev/full";
+  }
+  const string folder =
+      os::getUniquePath(os::pathJoin(os::getTempFolder(), "CustomCodecExtractFull"));
+  ASSERT_NO_FATAL_FAILURE(blockBlobs(folder, undecodable_));
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(path_), 0);
+  atomic<uint32_t> writeErrorCount{0};
+  {
+    ImageNamer imageNamer;
+    uint32_t counter = 0;
+    vector<unique_ptr<ImageExtractor>> extractors;
+    for (StreamId id : reader.getStreams()) {
+      extractors.emplace_back(
+          make_unique<ImageExtractor>(imageNamer, folder, counter, false, &writeErrorCount));
+      reader.setStreamPlayer(id, extractors.back().get());
+    }
+    ASSERT_EQ(reader.readAllRecords(), 0);
+  }
+  EXPECT_EQ(writeErrorCount.load(), 3);
+  std::error_code error;
+  filesystem::remove_all(folder, error);
+}
+
+TEST_F(CustomCodecExtractTest, DataExtractorFailsWhenBlobsFailOnClose) {
+  if (!os::pathExists("/dev/full")) {
+    GTEST_SKIP() << "No /dev/full";
+  }
+  const string folder =
+      os::getUniquePath(os::pathJoin(os::getTempFolder(), "CustomCodecExtractAllFull"));
+  ASSERT_NO_FATAL_FAILURE(blockBlobs(os::pathJoin(folder, undecodable_), undecodable_));
+  EXPECT_NE(DataExtractor::extractAll(path_, folder), 0);
+  std::error_code error;
+  filesystem::remove_all(folder, error);
+}
+
+TEST_F(CustomCodecExtractTest, DataExtractorFailsWhenReadMeFails) {
+  if (!os::pathExists("/dev/full")) {
+    GTEST_SKIP() << "No /dev/full";
+  }
+  const string folder =
+      os::getUniquePath(os::pathJoin(os::getTempFolder(), "CustomCodecExtractReadMeFull"));
+  ASSERT_EQ(os::makeDirectories(folder), 0);
+  std::error_code error;
+  filesystem::create_symlink("/dev/full", os::pathJoin(folder, "ReadMe.md"), error);
+  ASSERT_FALSE(error) << error.message();
+  EXPECT_NE(DataExtractor::extractAll(path_, folder), 0);
+  filesystem::remove_all(folder, error);
+}
+#endif

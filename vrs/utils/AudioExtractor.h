@@ -28,7 +28,16 @@ namespace vrs::utils {
 
 class AudioExtractor : public RecordFormatStreamPlayer {
  public:
-  AudioExtractor(string folderPath, StreamId id, uint32_t& counter);
+  /// @param folderPath: folder where to write the WAV files.
+  /// @param id: stream the audio comes from.
+  /// @param counter: incremented for each WAV file created, across streams.
+  /// @param writeErrorCounter: if not null, incremented for each WAV file operation that fails
+  /// (creation, write or finalization). WAV files are finalized when the extractor is destroyed.
+  AudioExtractor(
+      string folderPath,
+      StreamId id,
+      uint32_t& counter,
+      uint32_t* writeErrorCounter = nullptr);
 
   ~AudioExtractor() override;
   AudioExtractor(const AudioExtractor&) = delete;
@@ -50,6 +59,9 @@ class AudioExtractor : public RecordFormatStreamPlayer {
   static int closeWavFile(DiskFile& inFile);
 
  protected:
+  // Count a failed WAV file operation, returning its status.
+  int countWriteError(int status);
+
   // folder to save wav files to
   string folderPath_;
   // device id & instance for the stream we are operating on
@@ -57,6 +69,7 @@ class AudioExtractor : public RecordFormatStreamPlayer {
   // used to sum up the total number of audio files written out across all
   // streams (caller provides a reference so this class can add to it)
   uint32_t& cumulativeOutputAudioFileCount_;
+  uint32_t* writeErrorCounter_;
   // count of audio files written out in this specific stream
   uint32_t streamOutputAudioFileCount_ = 0;
   // used to track compatibility of successive audio blocks within a stream;

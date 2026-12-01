@@ -16,6 +16,7 @@
 
 #include <vrs/utils/cli/DataExtraction.h>
 
+#include <atomic>
 #include <iostream>
 
 #include <fmt/format.h>
@@ -51,18 +52,25 @@ int extractImages(
   imageNamer->init(filteredReader.reader);
   filteredReader.reader.clearStreamPlayers();
   uint32_t imageCounter = 0;
+  atomic<uint32_t> writeErrorCount{0};
   deque<unique_ptr<StreamPlayer>> extractors;
   for (auto id : filteredReader.filter.streams) {
     if (filteredReader.reader.mightContainImages(id)) {
       extractors.emplace_back(
           make_unique<internal::ReadErrorReporter<ImageExtractor>>(
-              *imageNamer, path, imageCounter, extractImagesRaw));
+              *imageNamer, path, imageCounter, extractImagesRaw, &writeErrorCount));
       filteredReader.reader.setStreamPlayer(id, extractors.back().get());
     }
   }
   int status = internal::iterateRecords(filteredReader, failOnReadErrors);
-  extractors.clear();
+  extractors.clear(); // waits for the png files to be written
   cout << "Found " << imageCounter << " image(s).\n";
+  if (writeErrorCount > 0) {
+    XR_LOGE("{} image file(s) could not be written.", writeErrorCount.load());
+    if (status == 0) {
+      status = FAILURE;
+    }
+  }
   return status;
 }
 
@@ -82,18 +90,27 @@ int extractAudio(const string& path, FilteredFileReader& filteredReader, bool fa
   }
   filteredReader.reader.clearStreamPlayers();
   uint32_t audioFileCount = 0;
+  uint32_t writeErrorCount = 0;
   uint32_t streamCount = 0;
   deque<unique_ptr<StreamPlayer>> extractors;
   for (auto id : filteredReader.filter.streams) {
     if (filteredReader.reader.mightContainAudio(id)) {
       extractors.emplace_back(
-          make_unique<internal::ReadErrorReporter<AudioExtractor>>(path, id, audioFileCount));
+          make_unique<internal::ReadErrorReporter<AudioExtractor>>(
+              path, id, audioFileCount, &writeErrorCount));
       filteredReader.reader.setStreamPlayer(id, extractors.back().get());
       ++streamCount;
     }
   }
   int status = internal::iterateRecords(filteredReader, failOnReadErrors);
+  extractors.clear(); // finalizes the WAV files
   cout << "Wrote " << audioFileCount << " audio file(s) from " << streamCount << " stream(s).\n";
+  if (writeErrorCount > 0) {
+    XR_LOGE("{} audio file operation(s) failed.", writeErrorCount);
+    if (status == 0) {
+      status = FAILURE;
+    }
+  }
   return status;
 }
 

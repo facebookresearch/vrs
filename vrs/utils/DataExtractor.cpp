@@ -115,14 +115,17 @@ bool DataExtractor::DataExtractorStreamPlayer::writeImage(
   ofstream file(path, ios::binary);
   if (!file.is_open()) {
     XR_LOGE("Cannot open file {} for writing", filename);
+    imageWriteErrorCounter_++;
     return false;
   }
   fmt::print("Writing {}\n", path);
-  if (!file.write(reinterpret_cast<const char*>(imageData), imageDataSize)) {
+  file.write(reinterpret_cast<const char*>(imageData), imageDataSize);
+  file.close(); // flushes the buffered data
+  if (file.fail()) {
     XR_LOGE("Failed to write file {}", filename);
+    imageWriteErrorCounter_++;
     return false;
   }
-  file.close();
   wroteImage(filename);
   return true;
 }
@@ -192,8 +195,8 @@ bool DataExtractor::DataExtractorStreamPlayer::onAudioRead(
     size_t blockIndex,
     const ContentBlock& audioBlock) {
   if (!audioExtractor_) {
-    audioExtractor_ =
-        make_unique<AudioExtractor>(outputFolder_, record.streamId, audioFileCounter_);
+    audioExtractor_ = make_unique<AudioExtractor>(
+        outputFolder_, record.streamId, audioFileCounter_, &audioWriteErrorCounter_);
   }
   return audioExtractor_->onAudioRead(record, blockIndex, audioBlock);
 }
@@ -276,7 +279,12 @@ void DataExtractor::DataExtractorStreamPlayer::writePngImage(const CurrentRecord
       "{}-{:05}-{:.3f}.png", record.streamId.getNumericName(), imageCounter_, record.timestamp);
   string path = os::pathJoin(outputFolder_, filename);
   fmt::print("Writing {}\n", path);
-  processedFrame_->writeAsPng(path);
+  int status = processedFrame_->writeAsPng(path);
+  if (status != 0) {
+    XR_LOGE("Failed to write {}: {}", path, errorCodeToMessageWithCode(status));
+    imageWriteErrorCounter_++;
+    return;
+  }
   wroteImage(filename);
 }
 
@@ -285,10 +293,17 @@ void DataExtractor::DataExtractorStreamPlayer::wroteImage(const string& filename
 }
 
 int DataExtractor::DataExtractorStreamPlayer::completeOutput() {
-  if (audioExtractor_) {
-    audioExtractor_.reset();
+  audioExtractor_.reset(); // finalizes the WAV file
+  int status = SUCCESS;
+  if (imageWriteErrorCounter_ > 0) {
+    XR_LOGE("{} image file(s) could not be written.", imageWriteErrorCounter_);
+    status = FAILURE;
   }
-  return 0;
+  if (audioWriteErrorCounter_ > 0) {
+    XR_LOGE("{} audio file operation(s) failed.", audioWriteErrorCounter_);
+    status = FAILURE;
+  }
+  return status;
 }
 
 int DataExtractor::extractAll(const string& vrsFilePath, const string& outputFolder) {
@@ -333,6 +348,11 @@ int DataExtractor::createOutput() {
   readme << kReadMeContent << "\n```\n";
   RecordFileInfo::printOverview(readme, reader_, ids, details);
   readme << "\n```\n";
+  readme.close();
+  if (readme.fail()) {
+    XR_LOGE("Couldn't write file {}", readmePath);
+    return FAILURE;
+  }
 
   string path = os::pathJoin(outputFolder_, "metadata.jsons");
   output_.open(path, ofstream::out | ofstream::trunc);
@@ -345,11 +365,16 @@ int DataExtractor::createOutput() {
 }
 
 int DataExtractor::completeOutput() {
+  int status = SUCCESS;
   for (const auto& iter : extractors_) {
-    iter.second->completeOutput();
+    int streamStatus = iter.second->completeOutput();
+    if (status == SUCCESS) {
+      status = streamStatus;
+    }
   }
+  // Closed by an earlier call, or never opened: only the streams' status is left to report.
   if (!output_.is_open()) {
-    return SUCCESS;
+    return status;
   }
   bool fail = output_.fail();
   output_.close();
@@ -357,7 +382,7 @@ int DataExtractor::completeOutput() {
     XR_LOGE("Failed to export data without errors...");
     return FAILURE;
   }
-  return SUCCESS;
+  return status;
 }
 
 set<StreamId> DataExtractor::getStreams() const {
@@ -369,7 +394,9 @@ set<StreamId> DataExtractor::getStreams() const {
 }
 
 DataExtractor::~DataExtractor() {
-  completeOutput();
+  if (output_.is_open()) {
+    completeOutput();
+  }
   for (const auto& iter : extractors_) {
     reader_.setStreamPlayer(iter.first, nullptr);
   }

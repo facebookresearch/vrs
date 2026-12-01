@@ -200,6 +200,15 @@ TEST_F(PixelFrameTest, writeReadPng) {
   }
 }
 
+TEST_F(PixelFrameTest, writeAsPngReportsCloseFailure) {
+  if (!os::pathExists("/dev/full")) {
+    GTEST_SKIP() << "No /dev/full";
+  }
+  // A small png stays buffered until the file is closed, where writing to /dev/full fails.
+  PixelFrame frame(PixelFormat::GREY8, 4, 4);
+  EXPECT_NE(frame.writeAsPng("/dev/full"), 0);
+}
+
 using RGBColor = vrs::utils::PixelFrame::RGBColor;
 
 inline bool equal(const RGBColor& left, const RGBColor& right) {

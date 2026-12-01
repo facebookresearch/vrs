@@ -32,8 +32,9 @@ class ImageNamer;
 /// @param imageNamer: an optional helper to customize how extracted images are named.
 /// @param failOnReadErrors: if true, records that can't be read are errors. By default, they are
 /// skipped, with a warning.
-/// @return A status code, 0 meaning success. An invalid time range is an error, even without
-/// failOnReadErrors. Extraction continues past errors, with the next records.
+/// @return A status code, 0 meaning success. Images that can't be written are errors, and so is an
+/// invalid time range, even without failOnReadErrors. Extraction continues past errors, with the
+/// next records.
 int extractImages(
     const string& path,
     FilteredFileReader& filteredReader,
@@ -47,8 +48,9 @@ int extractImages(
 /// @param filteredReader: filtered reader for the file to read from.
 /// @param failOnReadErrors: if true, records that can't be read are errors. By default, they are
 /// skipped, with a warning.
-/// @return A status code, 0 meaning success. An invalid time range is an error, even without
-/// failOnReadErrors. Extraction continues past errors, with the next records.
+/// @return A status code, 0 meaning success. WAV files that can't be written are errors, and so is
+/// an invalid time range, even without failOnReadErrors. Extraction continues past errors, with the
+/// next records.
 int extractAudio(
     const string& folderPath,
     FilteredFileReader& filteredReader,
@@ -59,8 +61,9 @@ int extractAudio(
 /// @param filteredReader: filtered reader for the file to read from.
 /// @param failOnReadErrors: if true, records that can't be read are errors. By default, they are
 /// skipped, with a warning.
-/// @return A status code, 0 meaning success. An invalid time range is an error, even without
-/// failOnReadErrors. Extraction continues past errors, with the next records.
+/// @return A status code, 0 meaning success. Files that can't be written are errors, and so is an
+/// invalid time range, even without failOnReadErrors. Extraction continues past errors, with the
+/// next records.
 int extractAll(
     const string& outputFolder,
     FilteredFileReader& filteredReader,
