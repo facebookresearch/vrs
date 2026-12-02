@@ -47,7 +47,8 @@ TEST_F(ThrottlerTest, throttleTest) {
   int counter = 0;
   for (int k = 0; k < 100000; k++) {
     if (throttler.report(__LINE__)) {
-      XR_LOGW("Condition failed report #{}", ++counter);
+      ++counter;
+      XR_LOGW("Condition failed report #{}", counter);
     }
   }
   EXPECT_EQ(counter, 55);
