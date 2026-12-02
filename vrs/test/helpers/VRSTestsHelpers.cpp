@@ -280,7 +280,7 @@ class DawnCamera : public Recordable {
     return kFrameWidth * kFrameHeight;
   }
 
-  double getFrameTime(size_t frameNumber) {
+  double getFrameTime(size_t frameNumber) const {
     return static_cast<double>(frameNumber) / fileConfig_.frameRate;
   }
 
