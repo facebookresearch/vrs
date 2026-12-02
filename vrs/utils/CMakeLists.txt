@@ -72,6 +72,9 @@ if (UNIT_TESTS)
       vrs_oss_testdatadir
       GTest::Main
   )
+  if (TARGET_MACOS)
+    target_link_libraries(test_vrs_utils PRIVATE vrs_test_helpers)
+  endif()
 
   gtest_discover_tests(test_vrs_utils)
 endif()
