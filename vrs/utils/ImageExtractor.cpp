@@ -21,6 +21,7 @@
 #include <thread>
 
 #include <fmt/format.h>
+#include <fmt/printf.h>
 
 #define DEFAULT_LOG_CHANNEL "ImageExtractor"
 #include <logging/Log.h>
@@ -102,7 +103,7 @@ bool writeRawImage(const string& path, const vector<uint8_t>& imageData) {
     XR_LOGE("Cannot open file {} for writing", path);
     return false;
   }
-  fmt::print("Writing {}\n", path);
+  fmt::printf("Writing %s\n", path);
   file.write((const char*)imageData.data(), imageData.size());
   file.close(); // flushes the buffered data
   if (file.fail()) {
@@ -125,7 +126,7 @@ struct ImageJob {
   void saveAsPng() {
     shared_ptr<PixelFrame> normalFrame;
     PixelFrame::normalizeFrame(frame, normalFrame, kSupportGrey16Export);
-    fmt::print("Writing {}\n", path);
+    fmt::printf("Writing %s\n", path);
     if (normalFrame->writeAsPng(path) != 0 && writeErrorCounter != nullptr) {
       (*writeErrorCounter)++;
     }
