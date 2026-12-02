@@ -173,6 +173,9 @@ class DataPieceStringMap : public DataPiece {
   map<string, T> defaultValues_;
 };
 
+template <>
+VRS_API void DataPieceStringMap<string>::printCompact(ostream& out, const string& indent) const;
+
 } // namespace vrs
 
 #endif // DATA_PIECES_STRING_MAP_H
