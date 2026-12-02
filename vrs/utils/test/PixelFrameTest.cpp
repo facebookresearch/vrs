@@ -17,6 +17,8 @@
 #include <cmath>
 #include <cstring>
 
+#include <cerrno>
+#include <cstdio>
 #include <fstream>
 #include <memory>
 #include <set>
@@ -35,10 +37,15 @@
 #include <vrs/Recordable.h>
 #include <vrs/TagConventions.h>
 #include <vrs/os/Utils.h>
+#include <vrs/test/helpers/VRSTestsHelpers.h>
 #include <vrs/utils/PixelFrame.h>
 #include <vrs/utils/PixelFrameOptions.h>
 
 #include <vrs/utils/PixelConversions.h>
+
+#if IS_MAC_PLATFORM()
+#include <unistd.h>
+#endif
 
 using namespace std;
 using namespace vrs;
@@ -201,12 +208,40 @@ TEST_F(PixelFrameTest, writeReadPng) {
 }
 
 TEST_F(PixelFrameTest, writeAsPngReportsCloseFailure) {
+#if IS_MAC_PLATFORM()
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  ASSERT_EXIT(
+      {
+        const string path = os::getUniquePath(os::getTempFolder() + "close_failure") + ".png";
+        PixelFrame frame(PixelFormat::GREY8, 4, 4);
+        ASSERT_EQ(frame.writeAsPng(path), 0);
+        const int savedStderr = dup(fileno(stderr));
+        ASSERT_GE(savedStderr, 0);
+        FILE* nullFile = os::fileOpen("/dev/null", "w");
+        ASSERT_NE(nullFile, nullptr);
+        ASSERT_EQ(dup2(fileno(nullFile), fileno(stderr)), fileno(stderr));
+        ASSERT_EQ(os::fileClose(nullFile), 0);
+        // The small PNG stays buffered until close. Keep logging outside the file-size limit.
+        ASSERT_NO_FATAL_FAILURE(test::limitFileSize(0));
+        const int status = frame.writeAsPng(path);
+        test::removeFileSizeLimit();
+        ASSERT_EQ(dup2(savedStderr, fileno(stderr)), fileno(stderr));
+        EXPECT_EQ(close(savedStderr), 0);
+        EXPECT_EQ(status, EFBIG);
+        EXPECT_EQ(os::getFileSize(path), 0);
+        os::remove(path);
+        _exit(testing::Test::HasFailure() ? 1 : 0);
+      },
+      testing::ExitedWithCode(0),
+      "");
+#else
   if (!os::pathExists("/dev/full")) {
     GTEST_SKIP() << "No /dev/full";
   }
   // A small png stays buffered until the file is closed, where writing to /dev/full fails.
   PixelFrame frame(PixelFormat::GREY8, 4, 4);
   EXPECT_NE(frame.writeAsPng("/dev/full"), 0);
+#endif
 }
 
 using RGBColor = vrs::utils::PixelFrame::RGBColor;
