@@ -664,7 +664,14 @@ int AtomicDiskFile::close() {
     return DiskFile::close();
   }
   string currentName = chunks_.front()->getPath();
-  IF_ERROR_RETURN(DiskFile::close());
+  vector<pair<string, int64_t>> chunks = getFileChunks();
+  int closeStatus = DiskFile::close();
+  if (closeStatus != 0) {
+    for (const auto& chunk : chunks) {
+      os::remove(chunk.first); // the file is incomplete: don't leave it behind
+    }
+    return closeStatus;
+  }
   int retry = 3;
   int status = 0;
   while ((status = os::rename(currentName, finalName_)) != 0 && os::isFile(currentName) &&

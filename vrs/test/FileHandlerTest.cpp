@@ -14,12 +14,18 @@
  * limitations under the License.
  */
 
-#include <gtest/gtest.h>
+#include <cstdlib>
 #include <map>
+
+#include <gtest/gtest.h>
+
+#include <fmt/format.h>
 
 #include <vrs/DiskFile.h>
 #include <vrs/ErrorCode.h>
+#include <vrs/os/Platform.h>
 #include <vrs/os/Utils.h>
+#include <vrs/test/helpers/VRSTestsHelpers.h>
 
 using namespace std;
 
@@ -321,3 +327,33 @@ TEST_F(FileHandlerTest, AtomicDiskFileAbortDiscardsTheFile) {
   EXPECT_FALSE(vrs::os::isFile(tempPath));
   EXPECT_FALSE(vrs::os::isFile(path));
 }
+
+#if !IS_WINDOWS_PLATFORM()
+TEST_F(FileHandlerTest, AtomicDiskFileCloseErrorDiscardsTheFile) {
+  const string path = vrs::os::getTempFolder() + "AtomicDiskFileCloseError.bin";
+  vrs::os::remove(path);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    vrs::AtomicDiskFile file;
+    int64_t flushedSize = 0;
+    bool ok = vrs::test::createFileWithPendingData(file, path, flushedSize);
+    string tempPath;
+    size_t chunkIndex = 0;
+    file.getCurrentChunk(tempPath, chunkIndex);
+    vrs::test::limitFileSize(flushedSize); // closing flushes the pending data, which fails
+    int closeStatus = file.close();
+    vrs::test::removeFileSizeLimit();
+    bool tempFileLeft = vrs::os::isFile(tempPath);
+    bool finalFileLeft = vrs::os::isFile(path);
+    fmt::print(
+        stderr,
+        "ok: {}, close: {}, temp file: {}, final file: {}\n",
+        ok,
+        closeStatus,
+        tempFileLeft,
+        finalFileLeft);
+    return ok && closeStatus != 0 && !tempFileLeft && !finalFileLeft ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+}
+#endif

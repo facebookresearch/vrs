@@ -218,8 +218,10 @@ class VRS_API AtomicDiskFile : public DiskFile {
   ~AtomicDiskFile() override;
 
   int create(const string& newFilePath, const FileSpec::Extras& options = {}) override;
+  /// Rename the file to its final name, unless closing it fails: then the file is removed.
   int close() override;
 
+  /// Remove the file, rather than renaming it.
   void abort() override;
 
  private:

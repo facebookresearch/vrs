@@ -397,6 +397,29 @@ void removeFileSizeLimit() {
 }
 #endif
 
+bool createFileWithPendingData(
+    WriteFileHandler& file,
+    const string& path,
+    int64_t& outFlushedSize) {
+  string chunkPath;
+  size_t chunkIndex = 0;
+  if (file.create(path) != 0 || !file.getCurrentChunk(chunkPath, chunkIndex)) {
+    return false;
+  }
+  // The stream writes its buffer when it's full: measure what's on disk, rather than assume a size.
+  const string data(100, 'd');
+  for (int writes = 0; writes < 100'000; ++writes) {
+    if (file.write(data.data(), data.size()) != 0) {
+      return false;
+    }
+    outFlushedSize = os::getFileSize(chunkPath);
+    if (outFlushedSize >= 64 * 1024 && outFlushedSize < file.getPos()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void RecordFileWriterTester::skipFinalizeIndexRecord(RecordFileWriter& writer) {
   writer.skipFinalizeIndexRecords_ = true;
 }

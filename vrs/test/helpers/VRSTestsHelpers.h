@@ -84,6 +84,14 @@ void limitFileSize(uint64_t size);
 void removeFileSizeLimit();
 #endif
 
+/// Create a file, and write at least 64 KiB to disk, followed by data that stays in the stream's
+/// buffer, whatever its size, so that limitFileSize(outFlushedSize) makes the next flush fail.
+/// @param file: a DiskFile, or a subclass.
+/// @param path: where to create the file.
+/// @param outFlushedSize: set to the size of the data on disk.
+/// @return True if the file was created, and some data is in the stream's buffer.
+bool createFileWithPendingData(WriteFileHandler& file, const string& path, int64_t& outFlushedSize);
+
 /// Recordable writing one-byte configuration and state records, and data records of a fixed size.
 class FixedSizeDataRecordable : public Recordable {
  public:
