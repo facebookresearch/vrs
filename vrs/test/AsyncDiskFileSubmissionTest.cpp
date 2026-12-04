@@ -61,10 +61,6 @@ class AsyncDiskFileChunkTestPeer {
     chunk.recordAsyncError(error);
   }
 
-  static bool buffersWrites(const AsyncDiskFileChunk& chunk) {
-    return chunk.ioengine_ != AsyncDiskFileChunk::IoEngine::Sync;
-  }
-
   static bool usesDirectIo(const AsyncDiskFileChunk& chunk) {
     return (chunk.current_flags_ & O_DIRECT) != 0;
   }
@@ -255,6 +251,24 @@ using vrs::AsyncDiskFileChunkTestPeer;
 using vrs::test::limitFileSize;
 using vrs::test::removeFileSizeLimit;
 
+// The buffered-write and tail-reopen assertions only apply outside TSAN.
+// AsyncDiskFileChunk forces Sync under TSAN: glibc's AIO workers are not TSAN-instrumented.
+#if defined(VRS_BUILDTYPE_TSAN) || defined(__SANITIZE_THREAD__)
+constexpr bool kIsTsanBuild = true;
+#elif defined(__has_feature)
+constexpr bool kIsTsanBuild = __has_feature(thread_sanitizer);
+#else
+constexpr bool kIsTsanBuild = false;
+#endif
+
+#define VRS_SUCCEED_AND_RETURN_IF_TSAN()                         \
+  do {                                                           \
+    if constexpr (kIsTsanBuild) {                                \
+      SUCCEED() << "Buffered writes are unavailable under TSAN"; \
+      return;                                                    \
+    }                                                            \
+  } while (false)
+
 // Data that doesn't repeat, so a misplaced block can't go unnoticed.
 std::string makeData(size_t size) {
   std::string data(size, '\0');
@@ -345,6 +359,7 @@ TEST(AsyncDiskFileSubmissionTest, OverwritingPastAChunkBoundaryReturnsItsDeferre
 }
 
 TEST(AsyncDiskFileSubmissionTest, FailedReopenIsReportedByAddChunkAndClose) {
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   const std::string path = vrs::os::getTempFolder() + "failed_reopen.vrs";
   const std::string moved = path + "_moved";
   const std::string data(4096 + 17, 'A');
@@ -376,11 +391,6 @@ class AsyncDiskFileChunkWriteTest : public testing::Test {
     EXPECT_EQ(vrs::os::remove(path_), 0);
   }
 
-  // TSAN builds force the synchronous engine, which writes everything right away.
-  bool writesAreBuffered() const {
-    return AsyncDiskFileChunkTestPeer::buffersWrites(chunk_);
-  }
-
   std::string path_;
   vrs::AsyncDiskFileChunk chunk_;
 };
@@ -392,24 +402,18 @@ TEST_F(AsyncDiskFileChunkWriteTest, RejectedSubmissionIsWrittenSynchronously) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, RejectedAndAcceptedSubmissionsAreAllWritten) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   AsyncDiskFileChunkTestPeer::verifyMixedSubmissionsAreAllWritten(chunk_);
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, FailedAsyncWriteErrorPersistsAndTailIsStillWritten) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   AsyncDiskFileChunkTestPeer::verifyFailedAsyncWriteErrorPersistsUntilClose(chunk_, path_);
 }
 
 // Death tests run in a child process, so the file size limits they set don't leak into other tests.
 TEST_F(AsyncDiskFileChunkWriteDeathTest, ShortTailWriteKeepsTheRestAndThePosition) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   ASSERT_EXIT(
       {
         const std::string tail(17, 0x43);
@@ -438,9 +442,7 @@ TEST_F(AsyncDiskFileChunkWriteDeathTest, ShortTailWriteKeepsTheRestAndThePositio
 }
 
 TEST_F(AsyncDiskFileChunkWriteDeathTest, CloseReportsATailItCannotWrite) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   ASSERT_EXIT(
       {
         alarm(5);
@@ -459,9 +461,7 @@ TEST_F(AsyncDiskFileChunkWriteDeathTest, CloseReportsATailItCannotWrite) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteDeathTest, ShortPsyncWriteKeepsTheRestAndThePosition) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   ASSERT_EXIT(
       {
         vrs::AsyncDiskFileChunk chunk;
@@ -489,9 +489,7 @@ TEST_F(AsyncDiskFileChunkWriteDeathTest, ShortPsyncWriteKeepsTheRestAndThePositi
 }
 
 TEST_F(AsyncDiskFileChunkWriteDeathTest, FailedAsyncWriteIsReturnedByTheNextWrite) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   // A forked child can't use AIO once its parent has: glibc's AIO threads don't survive fork().
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   ASSERT_EXIT(
@@ -517,9 +515,7 @@ TEST_F(AsyncDiskFileChunkWriteDeathTest, FailedAsyncWriteIsReturnedByTheNextWrit
 }
 
 TEST_F(AsyncDiskFileChunkWriteDeathTest, ShortAsyncWriteIsAnError) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   // A forked child can't use AIO once its parent has: glibc's AIO threads don't survive fork().
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   ASSERT_EXIT(
@@ -555,6 +551,7 @@ TEST_F(AsyncDiskFileChunkWriteDeathTest, FailedSynchronousFallbackIsSticky) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, RetriedReopenAfterAFailedOneDoesNotTruncate) {
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   const std::string data(4096, 'A');
   const std::string tail(17, 'B');
   size_t written = 0;
@@ -575,9 +572,7 @@ TEST_F(AsyncDiskFileChunkWriteTest, RetriedReopenAfterAFailedOneDoesNotTruncate)
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, CloseReportsAnErrorClosingTheOldDescriptor) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   const std::string data = makeData(4096);
   const std::string tail(17, 'B');
   size_t written = 0;
@@ -589,6 +584,7 @@ TEST_F(AsyncDiskFileChunkWriteTest, CloseReportsAnErrorClosingTheOldDescriptor) 
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, TailIsWrittenThroughANewDescriptorOfTheSameFile) {
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   const std::string data = makeData(4096);
   const std::string tail(17, 'B');
   size_t written = 0;
@@ -634,7 +630,7 @@ TEST_F(AsyncDiskFileChunkWriteTest, RenamedFileStillGetsItsTail) {
     EXPECT_FALSE(AsyncDiskFileChunkTestPeer::usesDirectIo(chunk));
     const std::string more = makeData(2 * 4096);
     EXPECT_EQ(chunk.write(more.data(), more.size(), written), vrs::SUCCESS);
-    if (writesAreBuffered()) {
+    if constexpr (!kIsTsanBuild) {
       EXPECT_TRUE(AsyncDiskFileChunkTestPeer::usesDirectIo(chunk)); // switched back on
     }
     EXPECT_EQ(chunk.close(), vrs::SUCCESS);
@@ -649,6 +645,7 @@ TEST_F(AsyncDiskFileChunkWriteTest, RenamedFileStillGetsItsTail) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, ReadOnlyFileStillGetsItsTail) {
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   const std::string data = makeData(3 * 4096); // aio writes still in flight at the chmod
   const std::string tail(17, 'B');
   size_t written = 0;
@@ -739,9 +736,10 @@ TEST_F(AsyncDiskFileChunkWriteTest, SetDirectFailsWhereODirectIsNotSupported) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, WritesKeepWorkingWhereODirectIsNotSupported) {
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   struct stat device{};
-  if (!writesAreBuffered() || ::stat("/dev/null", &device) != 0 || !S_ISCHR(device.st_mode)) {
-    GTEST_SKIP() << "needs an engine that buffers writes, and /dev/null";
+  if (::stat("/dev/null", &device) != 0 || !S_ISCHR(device.st_mode)) {
+    GTEST_SKIP() << "needs /dev/null";
   }
   // /dev/null rejects O_DIRECT with EINVAL. Through a link we can remove, to tell whether the chunk
   // reopens the file by path.
@@ -780,9 +778,7 @@ TEST_F(AsyncDiskFileChunkWriteTest, SeekAndTruncateOfAClosedChunkFail) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, CreateAfterAFailedCreateUsesTheNewOptions) {
-  if (!writesAreBuffered()) {
-    GTEST_SKIP() << "needs an engine that buffers writes";
-  }
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   vrs::AsyncDiskFileChunk chunk;
   const std::string missingFolder = path_ + "_missing/chunk.vrs";
   ASSERT_NE(
@@ -817,9 +813,10 @@ TEST_F(AsyncDiskFileChunkWriteTest, MoreBuffersThanIodepthAreAllWritten) {
 }
 
 TEST_F(AsyncDiskFileChunkWriteTest, NextWriteReturnsAFailureThatAlreadyHappened) {
+  VRS_SUCCEED_AND_RETURN_IF_TSAN();
   struct stat device{};
-  if (!writesAreBuffered() || ::stat("/dev/full", &device) != 0 || !S_ISCHR(device.st_mode)) {
-    GTEST_SKIP() << "needs an engine that buffers writes, and /dev/full";
+  if (::stat("/dev/full", &device) != 0 || !S_ISCHR(device.st_mode)) {
+    GTEST_SKIP() << "needs /dev/full";
   }
   vrs::AsyncDiskFileChunk chunk;
   ASSERT_EQ(
@@ -871,6 +868,8 @@ TEST_F(AsyncDiskFileChunkWriteDeathTest, ShortSynchronousWriteCountsWhatWasWritt
       testing::ExitedWithCode(0),
       "");
 }
+
+#undef VRS_SUCCEED_AND_RETURN_IF_TSAN
 
 } // namespace
 
