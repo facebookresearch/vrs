@@ -17,9 +17,7 @@
 #include <qapplication.h>
 #include <qdir.h>
 
-#include <vrs/os/Platform.h>
-
-#if IS_VRS_FB_INTERNAL()
+#if defined(QT_STATIC)
 #include <qplugin.h>
 
 #if defined(Q_OS_LINUX)
