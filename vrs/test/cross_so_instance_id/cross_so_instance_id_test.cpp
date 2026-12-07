@@ -16,6 +16,10 @@
 
 #include <gtest/gtest.h>
 
+#include <sstream>
+
+#include <vrs/DataLayout.h>
+#include <vrs/DataPieceStringMap.h>
 #include <vrs/Recordable.h>
 #include <vrs/test/cross_so_instance_id/repro_shared_lib.h>
 
@@ -45,6 +49,21 @@ TEST(CrossSoInstanceId, StreamIdsAreUniqueAcrossSharedLibraries) {
   MainRecordable mainRecordable;
   auto sharedLibRecordable = makeSharedLibRecordable();
   EXPECT_NE(mainRecordable.getStreamId().getName(), sharedLibRecordable->getStreamId().getName());
+}
+
+TEST(CrossSoInstanceId, StringMapPrintsCompactThroughSharedLibrary) {
+  struct Layout : AutoDataLayout {
+    DataPieceStringMap<std::string> clocks{"clocks"};
+    AutoDataLayoutEnd endLayout;
+  } layout;
+  layout.clocks.stage({{"server_steady", "monotonic"}});
+  layout.collectVariableDataAndUpdateIndex();
+  std::ostringstream output;
+  layout.printLayoutCompact(output);
+  const auto text = output.str();
+  EXPECT_NE(text.find("clocks[1]:"), std::string::npos);
+  EXPECT_NE(text.find("server_steady"), std::string::npos);
+  EXPECT_NE(text.find("monotonic"), std::string::npos);
 }
 
 } // namespace vrs::test
