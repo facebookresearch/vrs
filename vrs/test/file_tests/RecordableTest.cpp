@@ -568,7 +568,7 @@ class RecordableTest : public Recordable, StreamPlayer {
     return sFrame0[(frameNumber ^ (13 * byteNumber)) % sFrame0.size()];
   }
 
-  double getFrameTimestamp(uint32_t frameNumber) {
+  double getFrameTimestamp(uint32_t frameNumber) const {
     return static_cast<double>(frameNumber) / kFrameRate;
   }
 

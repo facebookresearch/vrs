@@ -323,7 +323,7 @@ struct DataLayoutFormatStreamPlayer : public RecordFormatStreamPlayer {
 };
 
 struct DataLayoutFormatTester : testing::Test {
-  int createFile() {
+  int createFile() const {
     RecordFileWriter fileWriter;
     RecordableDevice device;
     fileWriter.addRecordable(&device);
@@ -331,7 +331,7 @@ struct DataLayoutFormatTester : testing::Test {
     return fileWriter.writeToFile(fileName);
   }
 
-  int checkFile() {
+  int checkFile() const {
     RecordFileReader fileReader;
     RETURN_ON_FAILURE(fileReader.openFile(fileName));
     EXPECT_TRUE(fileReader.hasIndex());

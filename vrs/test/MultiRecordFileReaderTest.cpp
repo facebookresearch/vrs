@@ -215,7 +215,7 @@ class TestStreamPlayer : public StreamPlayer {
         lastRecord);
   }
 
-  uint32_t getRecordsProcessedCount() {
+  uint32_t getRecordsProcessedCount() const {
     return recordsProcessedCount;
   }
 

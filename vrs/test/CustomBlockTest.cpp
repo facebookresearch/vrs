@@ -90,7 +90,7 @@ class ImageAndCustomBlockMetadata : public AutoDataLayout {
     pixelFormat.set(PixelFormat::GREY8);
     someString.stage("hello");
   }
-  void checkData() {
+  void checkData() const {
     EXPECT_NEAR(someData.get(), kStartTimestamp, 0.0000001);
     EXPECT_EQ(width.get(), kFrameWidth);
     EXPECT_EQ(height.get(), kFrameHeight);
