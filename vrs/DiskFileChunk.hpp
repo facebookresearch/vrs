@@ -43,6 +43,8 @@ class DiskFileChunk {
 
   int create(const string& newPath, MAYBE_UNUSED const FileSpec::Extras& options) {
     close();
+    writeError_ = SUCCESS;
+    writable_ = true;
     file_ = os::fileOpen(newPath, "wb");
     if (file_ == nullptr) {
       return errno;
@@ -65,37 +67,59 @@ class DiskFileChunk {
     if (file_ != nullptr) {
       os::fileClose(file_);
     }
+    writeError_ = SUCCESS;
+    writable_ = !readOnly;
     file_ = os::fileOpen(path_, readOnly ? "rb" : "rb+");
     return file_ != nullptr ? SUCCESS : errno;
   }
   bool isOpened() const {
     return file_ != nullptr;
   }
-  int rewind() const {
-    // Unlike ::rewind(), fseek() reports a failure to flush pending writes.
-    const int error = ::fseek(file_, 0, SEEK_SET) != 0 ? errno : SUCCESS;
-    ::clearerr(file_);
+  int rewind() {
+    int error = flushBeforeSeek();
+    if (error == SUCCESS) {
+      error = ::fseek(file_, 0, SEEK_SET) != 0 ? errno : SUCCESS;
+      ::clearerr(file_);
+    }
     return error;
   }
   int flush() {
-    return ::fflush(file_) != 0 ? errno : SUCCESS;
+    if (writeError_ != SUCCESS) {
+      return writeError_;
+    }
+    if (::fflush(file_) != 0) {
+      writeError_ = errno != 0 ? errno : DISKFILE_PARTIAL_WRITE_ERROR;
+      return writeError_;
+    }
+    return SUCCESS;
   }
   int tell(int64_t& outFilepos) const {
     outFilepos = os::fileTell(file_);
     return outFilepos < 0 ? errno : SUCCESS;
   }
   int seek(int64_t pos, int origin) {
+    const int error = flushBeforeSeek();
+    if (error != SUCCESS) {
+      return error;
+    }
     return os::fileSeek(file_, pos, origin) != 0 ? errno : SUCCESS;
   }
   int read(void* ptr, size_t bufferSize, size_t& outReadSize) const {
     outReadSize = ::fread(ptr, 1, bufferSize, file_);
     return bufferSize == outReadSize ? SUCCESS : ::ferror(file_) ? errno : DISKFILE_NOT_ENOUGH_DATA;
   }
-  int write(const void* data, size_t dataSize, size_t& outWrittenSize) const {
+  int write(const void* data, size_t dataSize, size_t& outWrittenSize) {
+    if (writeError_ != SUCCESS) {
+      // An earlier write or flush failed, so some data may be missing: don't write after it.
+      outWrittenSize = 0;
+      return writeError_;
+    }
     outWrittenSize = ::fwrite(data, 1, dataSize, file_);
-    return dataSize == outWrittenSize ? SUCCESS
-        : ::ferror(file_)             ? errno
-                                      : DISKFILE_PARTIAL_WRITE_ERROR;
+    if (outWrittenSize != dataSize) {
+      writeError_ = ::ferror(file_) && errno != 0 ? errno : DISKFILE_PARTIAL_WRITE_ERROR;
+      return writeError_;
+    }
+    return SUCCESS;
   }
   int truncate(int64_t newSize) {
     if (os::fileSetSize(file_, newSize) == 0) {
@@ -104,13 +128,14 @@ class DiskFileChunk {
     }
     return errno;
   }
+  /// Returns an error if an earlier write or flush failed, because fclose() doesn't report it.
   int close() {
     int error = SUCCESS;
     if (file_ != nullptr) {
       error = os::fileClose(file_) != 0 ? errno : SUCCESS;
       file_ = nullptr;
     }
-    return error;
+    return writeError_ != SUCCESS ? writeError_ : error;
   }
   bool eof() const {
     return ::feof(file_) != 0;
@@ -138,11 +163,20 @@ class DiskFileChunk {
   }
 
  private:
+  // fseek() writes pending data first, but doesn't always report a failure to do it (UCRT).
+  int flushBeforeSeek() {
+    return writable_ && writeError_ == SUCCESS ? flush() : SUCCESS;
+  }
+
   const size_t index_; // position of this chunk in the file's chunk list
   FILE* file_{}; // nullptr when closed
   string path_; // path of this chunk
   int64_t offset_{}; // offset of this chunk in the file
   int64_t size_{}; // size of the chunk
+  // First write or flush error since create() or open(). The stream's error indicator can't be
+  // used: seeking clears it on POSIX (os::fileSeek() and rewind()).
+  int writeError_{};
+  bool writable_{};
 };
 
 } // namespace vrs

@@ -44,6 +44,7 @@ add_executable(test_vrslib
   FileHandlerTest.cpp
   FrameCompressionTest.cpp
   GetRecordTest.cpp
+  IndexRecordTest.cpp
   MultiRecordFileReaderTest.cpp
   NestedDataLayoutTest.cpp
   RecordFileReaderTest.cpp

@@ -14,15 +14,20 @@
  * limitations under the License.
  */
 
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
 #include <gtest/gtest.h>
 
 #include <vrs/Compressor.h>
+#include <vrs/DiskFile.h>
 #include <vrs/ErrorCode.h>
 #include <vrs/FileFormat.h>
 #include <vrs/IndexRecord.h>
+#include <vrs/os/Platform.h>
+#include <vrs/os/Utils.h>
+#include <vrs/test/helpers/VRSTestsHelpers.h>
 #include <vrs/utils/BufferRecordReader.hpp>
 
 using namespace std;
@@ -115,3 +120,46 @@ TEST(IndexRecord, ReadRecord_MultiFrameCompressedSplitIndex_ReadsAllRecords) {
   EXPECT_TRUE(reader.isIndexComplete());
   EXPECT_EQ(kRecordCount, index.size());
 }
+
+#if !IS_WINDOWS_PLATFORM()
+TEST(IndexRecord, FailedSplitIndexAppendFailsTheIndex) {
+  const string path = os::getTempFolder() + "FailedSplitIndexAppend.vrs";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    const StreamId streamId(RecordableTypeId::UnitTest1, 1);
+    FileFormat::FileHeader fileHeader;
+    fileHeader.init();
+    IndexRecord::Writer writer(fileHeader);
+    writer.addStream(streamId);
+    DiskFile& head = writer.initSplitHead();
+    // Unbuffered, so that an append that doesn't fit fails right away. The padding makes the
+    // head larger than what this death test child logs, for limitFileSize().
+    const string padding(64 * 1024, 'p');
+    uint32_t lastRecordSize = 0;
+    bool ok = head.create(path, {{"io_buffer_size", "0"}}) == 0 && head.write(fileHeader) == 0 &&
+        head.write(padding.data(), padding.size()) == 0 &&
+        writer.createSplitIndexRecord(lastRecordSize) == 0;
+    // The writer appends the index to the split head every 100,000 records.
+    int timestamp = 0;
+    auto addRecords = [&](int count) {
+      int firstError = 0;
+      for (int k = 0; k < count; ++k) {
+        int error = writer.addRecord(timestamp++, 100, streamId, Record::Type::DATA);
+        firstError = firstError != 0 ? firstError : error;
+      }
+      return firstError;
+    };
+    ok = ok && addRecords(100'000) == 0;
+    test::limitFileSize(head.getPos() + 10);
+    bool appendFailed = addRecords(100'000) != 0; // only part of the batch is written
+    test::removeFileSizeLimit();
+    addRecords(1); // the next append would fit, after the partial batch
+    int status = writer.finalizeSplitIndexRecord(nullptr);
+    head.close();
+    fmt::print(stderr, "ok: {}, append failed: {}, status: {}\n", ok, appendFailed, status);
+    return ok && appendFailed && status != 0 ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  os::remove(path);
+}
+#endif

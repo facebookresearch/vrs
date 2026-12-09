@@ -1179,6 +1179,8 @@ int Writer::addRecord(double timestamp, uint32_t size, StreamId id, Record::Type
 
 int Writer::appendToSplitIndexRecord() {
   uint32_t writtenBytes = 0;
+  // A failed write may leave part of the batch in the head: DiskFile then refuses later writes, so
+  // the batch isn't appended again after it, and the index can't be completed.
   int status = writeDiskInfos(
       *splitHeadFile_, writtenRecords_, writtenBytes, compressor_, kDefaultCompression);
   if (status == 0) {

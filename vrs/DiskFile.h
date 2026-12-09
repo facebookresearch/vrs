@@ -95,6 +95,10 @@ class VRS_API DiskFileT : public WriteFileHandler {
   /// Find out if the file is in read-only mode.
   bool isReadOnly() const override;
   /// Write to the current chunk, possibly expanding it.
+  /// After a write or a flush of a chunk failed, writes to that chunk fail while it stays open,
+  /// even after setPos(), because data before them may be missing. Closing the file returns that
+  /// error. When too many chunks are open, the chunk closed to open another returns it then, and
+  /// reopening that chunk clears it.
   int write(const void* buffer, size_t length) override;
   /// Helper for trivially copyable objects.
   template <typename T, std::enable_if_t<std::is_trivially_copyable<T>::value, int> = 0>
@@ -110,6 +114,8 @@ class VRS_API DiskFileT : public WriteFileHandler {
     return overwrite(&object, sizeof(object));
   }
   /// Append a new chunk to the current file.
+  /// If the new chunk can't be created, the current chunk stays the current chunk.
+  /// If the current chunk can't be flushed, later writes to it fail.
   int addChunk() override;
   /// Truncate chunk to the current file position. Use with care.
   int truncate() override;

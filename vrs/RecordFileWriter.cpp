@@ -1096,6 +1096,7 @@ void RecordFileWriter::writeOneRecord(
   if (rwd.currentChunkSize > 0 && rwd.currentChunkSize + recordDiskSize >= maxChunkSize_) {
     NewChunkNotifier newChunkNotifier(*file_, newChunkHandler_);
     // AddChunk() preserves the current chunk on error: we keep writing to it, so it's not complete.
+    // If the current chunk couldn't be flushed, DiskFile refuses the next write, which fails.
     if (XR_VERIFY(
             file_->addChunk() == 0,
             "Add chunk failed: {}, {}",
@@ -1114,8 +1115,12 @@ void RecordFileWriter::writeOneRecord(
     rwd.error = error;
   } else {
     if (!skipFinalizeIndexRecords_) {
-      indexRecordWriter_.addRecord(
+      int indexError = indexRecordWriter_.addRecord(
           record->getTimestamp(), lastRecordSize_, streamId, record->getRecordType());
+      if (indexError != 0) {
+        XR_LOGE("Index write failed: {}", errorCodeToMessageWithCode(indexError));
+        rwd.error = indexError; // the index can't be completed: stop writing records
+      }
     }
     rwd.writtenRecords++;
     rwd.currentChunkSize += lastRecordSize_;

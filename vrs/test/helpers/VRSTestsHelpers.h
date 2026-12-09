@@ -107,6 +107,33 @@ void removeFileSizeLimit();
 /// @return True if the file was created, and some data is in the stream's buffer.
 bool createFileWithPendingData(WriteFileHandler& file, const string& path, int64_t& outFlushedSize);
 
+/// DiskFile that discards what it's asked to write, for the body of chunked files, so that a file
+/// size limit (limitFileSize()) only applies to their split head. It can tell if it was aborted
+/// rather than closed, and count the bytes it was asked to write.
+class DiscardingDiskFile : public DiskFile {
+ public:
+  DiscardingDiskFile() = default;
+  explicit DiscardingDiskFile(bool& outAborted, size_t* outWrittenBytes = nullptr)
+      : aborted_{&outAborted}, writtenBytes_{outWrittenBytes} {}
+  using DiskFile::write;
+  int write(const void* /*buffer*/, size_t length) override {
+    if (writtenBytes_ != nullptr) {
+      *writtenBytes_ += length;
+    }
+    return 0;
+  }
+  void abort() override {
+    if (aborted_ != nullptr) {
+      *aborted_ = true;
+    }
+    DiskFile::abort();
+  }
+
+ private:
+  bool* aborted_{};
+  size_t* writtenBytes_{};
+};
+
 /// Recordable writing one-byte configuration and state records, and data records of a fixed size.
 class FixedSizeDataRecordable : public Recordable {
  public:

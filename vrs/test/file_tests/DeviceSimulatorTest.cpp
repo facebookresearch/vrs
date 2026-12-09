@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstdlib>
 #include <memory>
 
 #include <gtest/gtest.h>
@@ -324,6 +325,145 @@ TEST_F(DeviceSimulator, abortFileFailsRecordingWithoutLastChunk) {
   EXPECT_EQ(unnotifiedChunks, (vector<string>{testPath, testPath + "_1"}));
   deleteChunkedFile(testPath);
 }
+
+#if !IS_WINDOWS_PLATFORM()
+// Write a chunked file whose body is discarded, so that a file size limit only applies to its
+// split head, with a tag that makes the head larger than what a death test child logs.
+static int writeChunkedFile(
+    const string& path,
+    int dataRecordCount,
+    unique_ptr<NewChunkHandler>&& chunkHandler,
+    bool& outAborted,
+    size_t* outBodyBytes = nullptr) {
+  FixedSizeDataRecordable recordable(10);
+  RecordFileWriter writer;
+  writer.addRecordable(&recordable);
+  writer.setTag("padding", string(64 * 1024, 'p'));
+  writer.setWriteFileHandler(make_unique<DiscardingDiskFile>(outAborted, outBodyBytes));
+  int status = writer.createChunkedFile(path, 0, std::move(chunkHandler));
+  if (status != 0) {
+    return status;
+  }
+  for (int k = 1; k <= dataRecordCount; ++k) {
+    recordable.createDataRecord(k);
+  }
+  return writer.waitForFileClosed();
+}
+
+TEST_F(DeviceSimulator, indexAppendErrorStopsTheRecording) {
+  const string testPath = os::getTempFolder() + "IndexAppendError.vrs";
+  bool aborted = false;
+  // The index is appended to the split head every 100,000 records.
+  const int kRecordCount = 200'000;
+  size_t allBodyBytes = 0;
+  ASSERT_EQ(writeChunkedFile(testPath, 0, nullptr, aborted), 0);
+  const int64_t headSize = os::getFileSize(testPath);
+  deleteChunkedFile(testPath);
+  ASSERT_EQ(writeChunkedFile(testPath, kRecordCount, nullptr, aborted, &allBodyBytes), 0);
+  deleteChunkedFile(testPath);
+  GTEST_FLAG_SET(death_test_style, "threadsafe"); // the writer uses threads
+  auto childStatus = [&]() {
+    vector<int> failures;
+    vector<string> unnotifiedChunks;
+    bool lastChunkSeen = false;
+    size_t bodyBytes = 0;
+    limitFileSize(headSize + 1); // the first index append fails
+    int status = writeChunkedFile(
+        testPath,
+        kRecordCount,
+        make_unique<FailureCollector>(failures, unnotifiedChunks, lastChunkSeen),
+        aborted,
+        &bodyBytes);
+    removeFileSizeLimit();
+    fmt::print(
+        stderr,
+        "status: {}, failures: {}, body bytes: {} of {}\n",
+        status,
+        failures.size(),
+        bodyBytes,
+        allBodyBytes);
+    // The records after the failed append aren't written.
+    bool ok = status != 0 && failures == vector<int>{status} && bodyBytes < allBodyBytes * 3 / 4;
+    return ok ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  deleteChunkedFile(testPath);
+}
+
+TEST_F(DeviceSimulator, failedChunkFlushFailsLaterWrites) {
+  const string testPath = os::getTempFolder() + "FailedChunkFlush.vrs";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    DiskFile file;
+    int64_t flushedSize = 0;
+    bool ok = createFileWithPendingData(file, testPath, flushedSize);
+    limitFileSize(flushedSize); // adding a chunk flushes the pending data, which fails
+    int addChunkStatus = file.addChunk();
+    removeFileSizeLimit();
+    int writeStatus = file.write("data", 4);
+    file.close();
+    fmt::print(stderr, "ok: {}, add chunk: {}, write: {}\n", ok, addChunkStatus, writeStatus);
+    return ok && addChunkStatus != 0 && writeStatus != 0 ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  deleteChunkedFile(testPath);
+}
+
+TEST_F(DeviceSimulator, failedFlushBeforeSeekFailsLaterWrites) {
+  const string testPath = os::getTempFolder() + "FailedFlushBeforeSeek.vrs";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    DiskFile file;
+    int64_t flushedSize = 0;
+    bool ok = createFileWithPendingData(file, testPath, flushedSize);
+    limitFileSize(flushedSize); // seeking writes the pending data first, which fails
+    int setPosStatus = file.setPos(0);
+    removeFileSizeLimit();
+    int writeStatus = file.write("data", 4);
+    int closeStatus = file.close();
+    fmt::print(
+        stderr,
+        "ok: {}, setPos: {}, write: {}, close: {}\n",
+        ok,
+        setPosStatus,
+        writeStatus,
+        closeStatus);
+    return ok && setPosStatus != 0 && writeStatus != 0 && closeStatus != 0 ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  os::remove(testPath);
+}
+
+TEST_F(DeviceSimulator, setPosAfterFailedWriteStillFailsWrites) {
+  const string testPath = os::getTempFolder() + "SetPosAfterFailedWrite.vrs";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    DiskFile file;
+    const string data(64 * 1024, 'd');
+    bool ok = file.create(testPath, {{"io_buffer_size", "0"}}) == 0 &&
+        file.write(data.data(), data.size()) == 0;
+    limitFileSize(data.size()); // unbuffered: the next write fails
+    int failedWriteStatus = file.write("data", 4);
+    removeFileSizeLimit();
+    int setPosStatus = file.setPos(0); // on POSIX, seeking clears the stream's error indicator
+    int writeStatus = file.write("data", 4);
+    int closeStatus = file.close();
+    fmt::print(
+        stderr,
+        "ok: {}, failed write: {}, setPos: {}, write: {}, close: {}\n",
+        ok,
+        failedWriteStatus,
+        setPosStatus,
+        writeStatus,
+        closeStatus);
+    return ok && failedWriteStatus != 0 && setPosStatus == 0 && writeStatus != 0 && closeStatus != 0
+        ? 0
+        : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  os::remove(testPath);
+}
+#endif
 
 TEST_F(DeviceSimulator, failedAddChunkKeepsWritingTheNotifiedChunk) {
   const string testPath = os::getTempFolder() + "FailedAddChunk.vrs";

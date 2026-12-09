@@ -356,4 +356,38 @@ TEST_F(FileHandlerTest, AtomicDiskFileCloseErrorDiscardsTheFile) {
   };
   EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
 }
+
+TEST_F(FileHandlerTest, AtomicDiskFileDestructorAfterFailedWriteDiscardsTheFile) {
+  const string path = vrs::os::getTempFolder() + "AtomicDiskFileFailedWrite.bin";
+  vrs::os::remove(path);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    string tempPath;
+    bool ok = false;
+    int writeStatus = 0;
+    {
+      vrs::AtomicDiskFile file;
+      const string data(64 * 1024, 'd');
+      ok = file.create(path, {{"io_buffer_size", "0"}}) == 0 &&
+          file.write(data.data(), data.size()) == 0;
+      size_t chunkIndex = 0;
+      file.getCurrentChunk(tempPath, chunkIndex);
+      vrs::test::limitFileSize(data.size()); // unbuffered: the next write fails
+      writeStatus = file.write("data", 4);
+      vrs::test::removeFileSizeLimit();
+    } // destroyed without being closed, as by a caller returning on the write error
+    bool tempFileLeft = vrs::os::isFile(tempPath);
+    bool finalFileLeft = vrs::os::isFile(path);
+    fmt::print(
+        stderr,
+        "ok: {}, write: {}, temp file: {}, final file: {}\n",
+        ok,
+        writeStatus,
+        tempFileLeft,
+        finalFileLeft);
+    return ok && writeStatus != 0 && !tempFileLeft && !finalFileLeft ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  vrs::os::remove(path);
+}
 #endif
