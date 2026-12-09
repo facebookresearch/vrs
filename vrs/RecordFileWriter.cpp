@@ -517,7 +517,7 @@ int RecordFileWriter::createFileAsync(const string& filePath, bool splitHead) {
   int error = createFile(filePath, splitHead);
   if (error != 0) {
     indexRecordWriter_.reset();
-    file_->close();
+    file_->abort();
     newChunkHandler_.reset(); // no file: the handler must not hear about a later one
     return error;
   }
@@ -888,13 +888,14 @@ uint64_t RecordFileWriter::addRecordBatchesToSortedRecords(
   return addedRecordSize;
 }
 
-#define IF_ERROR_LOG_CLOSE_AND_RETURN(operation_)                                                  \
+// Abort rather than close the incomplete file, so that handlers that publish files on close don't.
+#define IF_ERROR_LOG_ABORT_AND_RETURN(operation_)                                                  \
   {                                                                                                \
     int operationError_ = operation_;                                                              \
     if (operationError_ != 0) {                                                                    \
       XR_LOGE(                                                                                     \
           "{} failed: {}, {}", #operation_, operationError_, errorCodeToMessage(operationError_)); \
-      head.close();                                                                                \
+      head.abort();                                                                                \
       return operationError_;                                                                      \
     }                                                                                              \
   }
@@ -954,23 +955,23 @@ int RecordFileWriter::createFile(const string& filePath, bool splitHead) {
   }
   fileHeader_.init();
   fileHeader_.descriptionRecordOffset = sizeof(fileHeader_);
-  IF_ERROR_LOG_CLOSE_AND_RETURN(head.write(fileHeader_))
+  IF_ERROR_LOG_ABORT_AND_RETURN(head.write(fileHeader_))
   map<StreamId, const StreamTags*> streamTags;
   for (auto* recordable : getRecordables()) {
     streamTags[recordable->getStreamId()] = &(recordable->getStreamTags());
     indexRecordWriter_.addStream(recordable->getStreamId());
   }
   lastRecordSize_ = 0;
-  IF_ERROR_LOG_CLOSE_AND_RETURN(
+  IF_ERROR_LOG_ABORT_AND_RETURN(
       DescriptionRecord::writeDescriptionRecord(head, streamTags, fileTags_, lastRecordSize_))
 
   if (splitHead) {
-    IF_ERROR_LOG_CLOSE_AND_RETURN(indexRecordWriter_.createSplitIndexRecord(lastRecordSize_))
-    IF_ERROR_LOG_CLOSE_AND_RETURN(file_->createSplitFile(spec, filePath));
+    IF_ERROR_LOG_ABORT_AND_RETURN(indexRecordWriter_.createSplitIndexRecord(lastRecordSize_))
+    IF_ERROR_LOG_ABORT_AND_RETURN(file_->createSplitFile(spec, filePath));
   } else if (preliminaryIndex_ && !preliminaryIndex_->empty()) {
     // only use this preliminary index once
     unique_ptr<deque<IndexRecord::DiskRecordInfo>> index = std::move(preliminaryIndex_);
-    IF_ERROR_LOG_CLOSE_AND_RETURN(
+    IF_ERROR_LOG_ABORT_AND_RETURN(
         indexRecordWriter_.preallocateClassicIndexRecord(head, *index, lastRecordSize_))
   } else {
     indexRecordWriter_.useClassicIndexRecord();
@@ -1274,9 +1275,16 @@ int RecordFileWriter::completeAndCloseFile() {
     return NO_FILE_OPEN;
   }
   int error = 0;
+  vector<string> unnotifiedChunks;
   if (!skipFinalizeIndexRecords_) {
     if (indexRecordWriter_.getSplitHead()) {
+      string headPath;
+      size_t headIndex = 0;
+      bool hasHeadPath = indexRecordWriter_.getSplitHead()->getCurrentChunk(headPath, headIndex);
       error = indexRecordWriter_.finalizeSplitIndexRecord(newChunkHandler_);
+      if (error != 0 && hasHeadPath) {
+        unnotifiedChunks.push_back(headPath); // a head without a complete index isn't notified
+      }
     } else {
       int64_t endOfRecordsOffset = file_->getPos();
       if (endOfRecordsOffset >= 0) {
@@ -1289,14 +1297,20 @@ int RecordFileWriter::completeAndCloseFile() {
     }
   }
   NewChunkNotifier newChunkNotifier(*file_, newChunkHandler_);
-  int closeError = file_->close();
-  error = (error != 0) ? error : closeError;
   if (error != 0) {
-    XR_LOGW("File closed with error #{}, {}", error, errorCodeToMessage(error));
-  } else if (LOG_FILE_OPERATIONS) {
-    XR_LOGD("File closed, no error.");
+    file_->abort();
+  } else {
+    error = file_->close();
   }
-  newChunkNotifier.notify(1, true); // offset chunk index by 1, last chunk
+  if (error != 0) {
+    XR_LOGW("Failed to complete the file: {}", errorCodeToMessageWithCode(error));
+    newChunkNotifier.notifyRecordingFailed(error, std::move(unnotifiedChunks));
+  } else {
+    if (LOG_FILE_OPERATIONS) {
+      XR_LOGD("File closed, no error.");
+    }
+    newChunkNotifier.notify(1, true); // offset chunk index by 1, last chunk
+  }
   indexRecordWriter_.reset();
   return error;
 }

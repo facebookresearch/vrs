@@ -39,22 +39,20 @@ class VRS_API NewChunkHandler {
   /// Note that chunk notifications may come out of sequence, so do not rely on any ordering.
   /// However, when you get this notification, the chunk is complete and will never change,
   /// and you may even delete the chunk (maybe when upload streaming with limited disk space?).
-  /// When isLastChunk is true, all chunk notifications have been sent, but index finalization or
-  /// file close can still have failed. Check RecordFileWriter::waitForFileClosed() for the final
-  /// status. These callbacks can happen from any thread context.
+  /// When isLastChunk is true, all chunk notifications have been sent, and the file was completed
+  /// without error. These callbacks can happen from any thread context.
   virtual void newChunk(const string& path, size_t index, bool isLastChunk) = 0;
-  /// Callback function to be notified that the recording failed because writing records failed.
-  /// It replaces the remaining newChunk() notifications: no notification follows it, and the file
-  /// is incomplete. The writer closes the file's chunks and leaves them on disk, unless the write
-  /// file handler's abort() discards the file, as AtomicDiskFile does, so that an interrupted live
-  /// recording can be recovered. Handlers whose chunks are temporary, such as upload handlers,
-  /// may delete them.
-  /// Errors while writing the index or closing the file are reported by the writer, but they still
-  /// end with the last newChunk() notification.
+  /// Callback function to be notified that the recording failed, because writing records, writing
+  /// the index, or closing the file failed.
+  /// It replaces the remaining newChunk() notifications, the last one included: no notification
+  /// follows it, and the file is incomplete. The writer leaves the file's chunks on disk, unless
+  /// the write file handler's abort() discards the file, as AtomicDiskFile and upload file handlers
+  /// do. Handlers whose chunks are temporary, such as upload handlers, may delete them.
   /// It is called at most once, from any thread context.
   /// @param error: the error that stopped the recording.
   /// @param unnotifiedChunks: paths of the chunks never passed to newChunk(): the chunk being
-  /// written, and the head of split-head files. They may no longer exist if abort() discarded them.
+  /// written, and the head of split-head files, unless its index was completed. They may no longer
+  /// exist if abort() discarded them.
   virtual void recordingFailed(
       MAYBE_UNUSED int error,
       MAYBE_UNUSED const std::vector<std::string>& unnotifiedChunks) {}
@@ -76,6 +74,15 @@ class VRS_API NewChunkNotifier {
   void notify(size_t indexOffset = 0, bool isLastChunk = false) {
     if (chunkHandler_ != nullptr) {
       chunkHandler_->newChunk(path_, index_ + indexOffset, isLastChunk);
+    }
+  }
+  /// Report the recording's failure instead, with the chunk as unnotified, after the others.
+  void notifyRecordingFailed(int error, std::vector<std::string> unnotifiedChunks = {}) {
+    if (chunkHandler_ != nullptr) {
+      if (!path_.empty()) {
+        unnotifiedChunks.push_back(path_);
+      }
+      chunkHandler_->recordingFailed(error, unnotifiedChunks);
     }
   }
 

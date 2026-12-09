@@ -107,6 +107,28 @@ void removeFileSizeLimit();
 /// @return True if the file was created, and some data is in the stream's buffer.
 bool createFileWithPendingData(WriteFileHandler& file, const string& path, int64_t& outFlushedSize);
 
+/// DiskFile whose close() fails after closing the file, as when its last buffered writes can't be
+/// flushed. It can tell if it was aborted rather than closed.
+class FailingCloseDiskFile : public DiskFile {
+ public:
+  FailingCloseDiskFile() = default;
+  explicit FailingCloseDiskFile(bool& outAborted) : aborted_{&outAborted} {}
+  int close() override {
+    bool wasOpened = isOpened();
+    int status = DiskFile::close();
+    return wasOpened && status == 0 ? DISKFILE_PARTIAL_WRITE_ERROR : status;
+  }
+  void abort() override {
+    if (aborted_ != nullptr) {
+      *aborted_ = true;
+    }
+    DiskFile::abort();
+  }
+
+ private:
+  bool* aborted_{};
+};
+
 /// DiskFile that discards what it's asked to write, for the body of chunked files, so that a file
 /// size limit (limitFileSize()) only applies to their split head. It can tell if it was aborted
 /// rather than closed, and count the bytes it was asked to write.

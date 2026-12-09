@@ -15,6 +15,7 @@
  */
 
 #include <cstdlib>
+#include <deque>
 #include <memory>
 
 #include <gtest/gtest.h>
@@ -25,6 +26,7 @@
 #include <portability/Filesystem.h>
 
 #include <vrs/DiskFile.h>
+#include <vrs/IndexRecord.h>
 #include <vrs/RecordFileReader.h>
 #include <vrs/os/Utils.h>
 
@@ -240,6 +242,16 @@ class FailingDiskFile : public DiskFile {
   size_t writesLeft_;
 };
 
+/// File handler whose file header can't be rewritten, so that the index can't be completed.
+template <class T>
+class FailingOverwriteFile : public T {
+ public:
+  using T::overwrite;
+  int overwrite(const void* /*buffer*/, size_t /*length*/) override {
+    return DISKFILE_PARTIAL_WRITE_ERROR;
+  }
+};
+
 /// Body file handler that can't create new chunks.
 class NoNewChunkDiskFile : public DiskFile {
  public:
@@ -326,6 +338,67 @@ TEST_F(DeviceSimulator, abortFileFailsRecordingWithoutLastChunk) {
   deleteChunkedFile(testPath);
 }
 
+static int writeFileWithIndexError(const string& path, unique_ptr<WriteFileHandler>&& file) {
+  FixedSizeDataRecordable recordable(1000);
+  RecordFileWriter writer;
+  writer.addRecordable(&recordable);
+  writer.setWriteFileHandler(std::move(file));
+  int status = writer.createFileAsync(path);
+  if (status != 0) {
+    return status;
+  }
+  for (int k = 1; k <= 10; ++k) {
+    recordable.createDataRecord(k);
+  }
+  return writer.waitForFileClosed();
+}
+
+static bool isEmptyFolder(const string& folder) {
+  std::error_code error;
+  return ::filesystem::is_empty(folder, error);
+}
+
+TEST_F(DeviceSimulator, indexErrorKeepsLocalFileReadable) {
+  const string testPath = os::getTempFolder() + "IndexErrorLocalFile.vrs";
+  EXPECT_EQ(
+      writeFileWithIndexError(testPath, make_unique<FailingOverwriteFile<DiskFile>>()),
+      DISKFILE_PARTIAL_WRITE_ERROR);
+  // The index is rebuilt from the records: a configuration record, a state record, 10 data records.
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(testPath), 0);
+  EXPECT_EQ(reader.getIndex().size(), 12);
+  reader.closeFile();
+  os::remove(testPath);
+}
+
+TEST_F(DeviceSimulator, indexErrorDiscardsAtomicFile) {
+  const string folder = os::makeUniqueFolder();
+  EXPECT_EQ(
+      writeFileWithIndexError(
+          folder + "IndexErrorAtomicFile.vrs", make_unique<FailingOverwriteFile<AtomicDiskFile>>()),
+      DISKFILE_PARTIAL_WRITE_ERROR);
+  EXPECT_TRUE(isEmptyFolder(folder)); // neither the final file, nor the temporary one
+  os::remove(folder);
+}
+
+TEST_F(DeviceSimulator, preallocatedIndexErrorDiscardsAtomicFile) {
+  const string folder = os::makeUniqueFolder();
+  FixedSizeDataRecordable recordable(1000);
+  RecordFileWriter writer;
+  writer.addRecordable(&recordable);
+  writer.setWriteFileHandler(make_unique<FailingOverwriteFile<AtomicDiskFile>>());
+  auto preliminaryIndex = make_unique<deque<IndexRecord::DiskRecordInfo>>();
+  for (int k = 1; k <= 10; ++k) {
+    preliminaryIndex->emplace_back(k, 1000, recordable.getStreamId(), Record::Type::DATA);
+  }
+  writer.preallocateIndex(std::move(preliminaryIndex));
+  // Preallocating the index rewrites the file header, which fails.
+  EXPECT_EQ(
+      writer.createFileAsync(folder + "PreallocatedIndexError.vrs"), DISKFILE_PARTIAL_WRITE_ERROR);
+  EXPECT_TRUE(isEmptyFolder(folder));
+  os::remove(folder);
+}
+
 #if !IS_WINDOWS_PLATFORM()
 // Write a chunked file whose body is discarded, so that a file size limit only applies to its
 // split head, with a tag that makes the head larger than what a death test child logs.
@@ -348,6 +421,41 @@ static int writeChunkedFile(
     recordable.createDataRecord(k);
   }
   return writer.waitForFileClosed();
+}
+
+TEST_F(DeviceSimulator, indexErrorFailsRecordingWithoutLastChunk) {
+  const string testPath = os::getTempFolder() + "IndexErrorFailsRecording.vrs";
+  bool aborted = false;
+  // The same file without data records has a shorter index.
+  ASSERT_EQ(writeChunkedFile(testPath, 0, nullptr, aborted), 0);
+  const int64_t headSize = os::getFileSize(testPath);
+  deleteChunkedFile(testPath);
+  GTEST_FLAG_SET(death_test_style, "threadsafe"); // the writer uses threads
+  auto childStatus = [&]() {
+    vector<int> failures;
+    vector<string> unnotifiedChunks;
+    bool lastChunkSeen = false;
+    limitFileSize(headSize + 1);
+    int status = writeChunkedFile(
+        testPath,
+        1000,
+        make_unique<FailureCollector>(failures, unnotifiedChunks, lastChunkSeen),
+        aborted);
+    removeFileSizeLimit();
+    fmt::print(
+        stderr,
+        "status: {}, aborted: {}, last chunk: {}, failures: {}, unnotified: {}\n",
+        status,
+        aborted,
+        lastChunkSeen,
+        failures.size(),
+        unnotifiedChunks.size());
+    bool ok = status != 0 && aborted && !lastChunkSeen && failures == vector<int>{status} &&
+        unnotifiedChunks == vector<string>{testPath, testPath + "_1"};
+    return ok ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  deleteChunkedFile(testPath);
 }
 
 TEST_F(DeviceSimulator, indexAppendErrorStopsTheRecording) {
@@ -463,7 +571,100 @@ TEST_F(DeviceSimulator, setPosAfterFailedWriteStillFailsWrites) {
   EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
   os::remove(testPath);
 }
+
+namespace {
+
+/// AtomicDiskFile whose first seek back after the records, to write the index, fails to write the
+/// records still in its stream buffer, as when the disk is full.
+struct BodyFlushFailure {
+  int64_t pendingSize{};
+  int firstSeekStatus{};
+  int laterSeekCount{};
+};
+
+class BodyFlushFailingAtomicFile : public AtomicDiskFile {
+ public:
+  explicit BodyFlushFailingAtomicFile(BodyFlushFailure& outFailure) : failure_{outFailure} {}
+  int setPos(int64_t offset) override {
+    if (armed_) {
+      failure_.laterSeekCount++;
+      return AtomicDiskFile::setPos(offset);
+    }
+    if (offset >= getPos() || getPos() < 100 * 1024) {
+      return AtomicDiskFile::setPos(offset);
+    }
+    armed_ = true;
+    string chunkPath;
+    size_t chunkIndex = 0;
+    getCurrentChunk(chunkPath, chunkIndex);
+    const int64_t flushedSize = os::getFileSize(chunkPath);
+    failure_.pendingSize = getPos() - flushedSize;
+    limitFileSize(flushedSize);
+    failure_.firstSeekStatus = AtomicDiskFile::setPos(offset);
+    removeFileSizeLimit();
+    return failure_.firstSeekStatus;
+  }
+
+ private:
+  BodyFlushFailure& failure_;
+  bool armed_{};
+};
+
+} // namespace
+
+TEST_F(DeviceSimulator, preallocatedIndexAfterFailedFlushDiscardsAtomicFile) {
+  const string folder = os::makeUniqueFolder();
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto childStatus = [&]() {
+    BodyFlushFailure failure;
+    FixedSizeDataRecordable recordable(1000);
+    recordable.setCompression(CompressionPreset::None); // so that the records exceed 100 KiB
+    RecordFileWriter writer;
+    writer.addRecordable(&recordable);
+    writer.setWriteFileHandler(make_unique<BodyFlushFailingAtomicFile>(failure));
+    for (int k = 1; k <= 200; ++k) {
+      recordable.createDataRecord(k);
+    }
+    // writeToFile() preallocates the index, then fills it after the records.
+    int status = writer.writeToFile(folder + "BodyFlushError.vrs");
+    bool folderIsEmpty = isEmptyFolder(folder);
+    fmt::print(
+        stderr,
+        "pending: {}, first seek: {}, later seeks: {}, status: {}, folder is empty: {}\n",
+        failure.pendingSize,
+        failure.firstSeekStatus,
+        failure.laterSeekCount,
+        status,
+        folderIsEmpty);
+    // Without pending data, the seek can't fail: the test would test nothing.
+    // After the failed seek, the writer gives up, rather than retrying to write the index.
+    bool ok = failure.pendingSize > 0 && failure.firstSeekStatus != 0 &&
+        failure.laterSeekCount == 0 && status != 0 && folderIsEmpty;
+    return ok ? 0 : 1;
+  };
+  EXPECT_EXIT(exit(childStatus()), ::testing::ExitedWithCode(0), "");
+  os::remove(folder);
+}
+
 #endif
+
+TEST_F(DeviceSimulator, closeErrorFailsRecordingWithoutLastChunk) {
+  const string testPath = os::getTempFolder() + "CloseErrorFailsRecording.vrs";
+  vector<int> failures;
+  vector<string> unnotifiedChunks;
+  bool lastChunkSeen = false;
+  CreateParams creationParams(testPath, kLongFileConfig);
+  creationParams.setCustomCreateFileFunction([&](CreateParams& p, RecordFileWriter& writer) {
+    writer.setWriteFileHandler(make_unique<FailingCloseDiskFile>());
+    return writer.createChunkedFile(
+        p.path, 0, make_unique<FailureCollector>(failures, unnotifiedChunks, lastChunkSeen));
+  });
+  EXPECT_EQ(singleThreadCreateRecords(creationParams), DISKFILE_PARTIAL_WRITE_ERROR);
+  EXPECT_EQ(failures, vector<int>{DISKFILE_PARTIAL_WRITE_ERROR});
+  EXPECT_FALSE(lastChunkSeen);
+  EXPECT_EQ(unnotifiedChunks, vector<string>{testPath + "_1"});
+  deleteChunkedFile(testPath);
+}
 
 TEST_F(DeviceSimulator, failedAddChunkKeepsWritingTheNotifiedChunk) {
   const string testPath = os::getTempFolder() + "FailedAddChunk.vrs";

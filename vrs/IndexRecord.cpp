@@ -1105,33 +1105,35 @@ int IndexRecord::Writer::finalizeClassicIndexRecord(
     // approximations made during the creation of the preliminary index, it might fail.
     // In that case, we can try increasingly tighter compression levels to try to squeeze the data.
     // It's OK to possibly iterate, because copies are not real-time/capture operations.
+    // Only retry when the index doesn't fit: any other error, such as a failure to write the
+    // records still buffered when seeking back, means the file is incomplete.
     size_t retryIndex = firstCompressionPresetIndex(writtenRecords_.size());
     do {
-      if (file.setPos(fileHeader_.indexRecordOffset) == 0) {
-        uint32_t lastRecordSize = static_cast<uint32_t>(descriptionRecordToIndexRecord);
-        if (writeClassicIndexRecord(
-                file,
-                streamIds_,
-                writtenRecords_,
-                lastRecordSize,
-                compressor_,
-                kCompressionLevels[retryIndex],
-                preallocatedIndexRecordSize_) == 0) {
-          indexRecordWritten = true;
-          outLastRecordSize = lastRecordSize;
-        } else {
-          if (kLogStats) {
-            MAYBE_UNUSED size_t totalSize = sizeof(uint32_t) +
-                streamIds_.size() * sizeof(DiskStreamId) + sizeof(uint32_t) +
-                writtenRecords_.size() * sizeof(DiskRecordInfo);
-            XR_LOGW(
-                "Failed to use preallocated index. Wasted {} bytes reserved to compress {} bytes, "
-                "{:.2f}% estimated.",
-                preallocatedIndexRecordSize_,
-                totalSize,
-                preallocatedIndexRecordSize_ * 100.f / totalSize);
-          }
-        }
+      IF_ERROR_LOG_AND_RETURN(file.setPos(fileHeader_.indexRecordOffset));
+      uint32_t lastRecordSize = static_cast<uint32_t>(descriptionRecordToIndexRecord);
+      int status = writeClassicIndexRecord(
+          file,
+          streamIds_,
+          writtenRecords_,
+          lastRecordSize,
+          compressor_,
+          kCompressionLevels[retryIndex],
+          preallocatedIndexRecordSize_);
+      if (status == 0) {
+        indexRecordWritten = true;
+        outLastRecordSize = lastRecordSize;
+      } else if (status != TOO_MUCH_DATA) {
+        return status;
+      } else if (kLogStats) {
+        MAYBE_UNUSED size_t totalSize = sizeof(uint32_t) +
+            streamIds_.size() * sizeof(DiskStreamId) + sizeof(uint32_t) +
+            writtenRecords_.size() * sizeof(DiskRecordInfo);
+        XR_LOGW(
+            "Failed to use preallocated index. Wasted {} bytes reserved to compress {} bytes, "
+            "{:.2f}% estimated.",
+            preallocatedIndexRecordSize_,
+            totalSize,
+            preallocatedIndexRecordSize_ * 100.f / totalSize);
       }
     } while (!indexRecordWritten && ++retryIndex < kCompressionLevels.size());
   }
@@ -1251,8 +1253,11 @@ int Writer::finalizeSplitIndexRecord(const unique_ptr<NewChunkHandler>& chunkHan
     XR_LOGW(
         "Split head file closed with error #{}, {}", closeStatus, errorCodeToMessage(closeStatus));
   }
-  newChunkNotifier.notify();
-  return finalizeStatus != 0 ? finalizeStatus : closeStatus;
+  int status = finalizeStatus != 0 ? finalizeStatus : closeStatus;
+  if (status == 0) {
+    newChunkNotifier.notify();
+  }
+  return status;
 }
 
 } // namespace vrs
