@@ -234,6 +234,17 @@ TEST_F(PixelFrameTest, writeAsPngReportsCloseFailure) {
       },
       testing::ExitedWithCode(0),
       "");
+#elif IS_WINDOWS_PLATFORM()
+  const string path = os::getUniquePath(os::getTempFolder() + "close_failure") + ".png";
+  {
+    auto lockedFile = test::ScopedLockedFile::create(path);
+    ASSERT_NE(lockedFile, nullptr);
+    // The small PNG stays buffered until close, where flushing hits the mandatory byte-range lock.
+    PixelFrame frame(PixelFormat::GREY8, 4, 4);
+    EXPECT_EQ(frame.writeAsPng(path), EACCES);
+    EXPECT_EQ(os::getFileSize(path), 0);
+  }
+  os::remove(path);
 #else
   if (!os::pathExists("/dev/full")) {
     GTEST_SKIP() << "No /dev/full";
