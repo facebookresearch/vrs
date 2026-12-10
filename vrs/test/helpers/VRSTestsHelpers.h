@@ -30,6 +30,7 @@
 #include <vrs/RecordFileWriter.h>
 #include <vrs/Recordable.h>
 #include <vrs/os/Platform.h>
+#include <vrs/test/helpers/ScopedLockedFile.h>
 
 namespace vrs {
 namespace test {
@@ -75,21 +76,7 @@ string copyWithCorruptRecordData(const string& path, size_t recordIndex);
 /// @return The path of the copy, or an empty string on failure.
 string copyWithCorruptRecordData(const string& path, Record::Type recordType);
 
-#if IS_WINDOWS_PLATFORM()
-/// Create a zero-byte file and hold an exclusive mandatory byte-range lock on it.
-/// Opening the file for writing succeeds while flushing buffered writes fails.
-class ScopedLockedFile {
- public:
-  static std::unique_ptr<ScopedLockedFile> create(const string& path);
-  ~ScopedLockedFile();
-  ScopedLockedFile(const ScopedLockedFile&) = delete;
-  ScopedLockedFile& operator=(const ScopedLockedFile&) = delete;
-
- private:
-  explicit ScopedLockedFile(void* handle) : handle_{handle} {}
-  void* handle_{nullptr};
-};
-#else
+#if !IS_WINDOWS_PLATFORM()
 /// Make this process's writes past `size` bytes of any file come up short, as when a disk fills
 /// up. Only call this in a death test's child process. The limit applies to the file gtest
 /// captures the child's output in too, so keep `size` above what the code under test logs: the OSS
