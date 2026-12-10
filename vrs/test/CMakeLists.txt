@@ -19,6 +19,11 @@ add_executable(testedtool testedtool/testedtool.cpp)
 add_library(vrs_test_helpers
   helpers/VRSTestsHelpers.cpp
 )
+if (TARGET_WINDOWS)
+  add_library(vrs_test_file_lock STATIC helpers/ScopedLockedFile.cpp)
+  target_link_libraries(vrs_test_file_lock PRIVATE vrs_platform)
+  target_link_libraries(vrs_test_helpers PRIVATE vrs_test_file_lock)
+endif()
 if (NOT CMAKE_HOST_WIN32)
   target_sources(vrs_test_helpers PUBLIC helpers/TestProcess.cpp)
 endif()

@@ -16,20 +16,11 @@
 
 #include "VRSTestsHelpers.h"
 
-#if IS_WINDOWS_PLATFORM()
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
+#if !IS_WINDOWS_PLATFORM()
 #include <sys/resource.h>
 #endif
 
 #include <array>
-#include <climits>
 #include <csignal>
 #include <cstddef>
 #include <fstream>
@@ -607,62 +598,6 @@ void checkRecordCountAndIndex(const CheckParams& p) {
     EXPECT_EQ(diskFile->getJumpbackCount(), p.jumpbackCountAfterFixingIndex);
   }
 }
-
-#if IS_WINDOWS_PLATFORM()
-unique_ptr<ScopedLockedFile> ScopedLockedFile::create(const string& path) {
-  if (path.empty() || path.size() > static_cast<size_t>(INT_MAX) ||
-      path.find('\0') != string::npos) {
-    return nullptr;
-  }
-  const int wlen = MultiByteToWideChar(
-      CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), static_cast<int>(path.size()), nullptr, 0);
-  if (wlen <= 0) {
-    return nullptr;
-  }
-  wstring wpath(static_cast<size_t>(wlen), L'\0');
-  if (MultiByteToWideChar(
-          CP_UTF8,
-          MB_ERR_INVALID_CHARS,
-          path.data(),
-          static_cast<int>(path.size()),
-          wpath.data(),
-          wlen) != wlen) {
-    return nullptr;
-  }
-  HANDLE handle = CreateFileW(
-      wpath.c_str(),
-      GENERIC_READ | GENERIC_WRITE,
-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      nullptr,
-      CREATE_ALWAYS,
-      FILE_ATTRIBUTE_NORMAL,
-      nullptr);
-  if (handle == INVALID_HANDLE_VALUE) {
-    return nullptr;
-  }
-  OVERLAPPED overlapped{};
-  if (!LockFileEx(
-          handle,
-          LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-          0,
-          MAXDWORD,
-          MAXDWORD,
-          &overlapped)) {
-    CloseHandle(handle);
-    DeleteFileW(wpath.c_str());
-    return nullptr;
-  }
-  return unique_ptr<ScopedLockedFile>(new ScopedLockedFile(handle));
-}
-
-ScopedLockedFile::~ScopedLockedFile() {
-  if (handle_ != nullptr) {
-    OVERLAPPED overlapped{};
-    UnlockFileEx(handle_, 0, MAXDWORD, MAXDWORD, &overlapped);
-    CloseHandle(handle_);
-  }
-}
-#endif
 
 } // namespace test
 } // namespace vrs

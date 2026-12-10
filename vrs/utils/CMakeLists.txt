@@ -72,7 +72,9 @@ if (UNIT_TESTS)
       vrs_oss_testdatadir
       GTest::Main
   )
-  if (TARGET_MACOS)
+  if (TARGET_WINDOWS)
+    target_link_libraries(test_vrs_utils PRIVATE vrs_test_file_lock)
+  elseif (TARGET_MACOS)
     target_link_libraries(test_vrs_utils PRIVATE vrs_test_helpers)
   endif()
 
