@@ -94,7 +94,7 @@
     "diff": "^8.0.3",
     "postcss": "8.5.32",
     "proxy-addr": "2.0.8",
-    "websocket-driver": "^0.7.5",
+    "websocket-driver": "0.8.3",
     "source-map-js": "1.2.2",
     "launch-editor": "2.14.2",
     "**/postcss-calc/postcss-selector-parser": "6.1.5",
