@@ -40,7 +40,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-loadable": "^5.5.0",
-    "semver": "^6.3.1",
+    "semver": "^6.3.2",
     "url-loader": "^4.1.1",
     "webpack": "^5.112.2"
   },
