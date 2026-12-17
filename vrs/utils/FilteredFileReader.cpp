@@ -40,6 +40,10 @@ using namespace vrs;
 
 namespace {
 
+bool matchesRecordFilter(const RecordFilter& filter, const IndexRecord::RecordInfo& record) {
+  return filter.streams.count(record.streamId) != 0 && filter.types.count(record.recordType) != 0;
+}
+
 /// @param ids: a text description of one or more streams.
 /// @param reader: an open file
 /// @param outStreamIds: on exit, a set of stream ids extracted
@@ -610,8 +614,7 @@ void FilteredFileReader::iterateAdvanced(
       if (record.timestamp > filter.maxTime) {
         break; // Records are sorted by timestamp: no need to keep trying
       }
-      if (filter.streams.find(record.streamId) == filter.streams.end() ||
-          filter.types.find(record.recordType) == filter.types.end()) {
+      if (!matchesRecordFilter(filter, record)) {
         continue;
       }
 
