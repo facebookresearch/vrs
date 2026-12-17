@@ -16,8 +16,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
+#include <utility>
 
 #include <thread_safety_analysis/ConditionVariable.h>
 #include <thread_safety_analysis/Mutex.h>
@@ -67,6 +69,42 @@ TEST(RecordManager, CollectOldRecords) {
   // Call it again. There shouldn't be anymore.
   manager.collectOldRecords(1000.0, noRecords);
   EXPECT_TRUE(noRecords.empty());
+}
+
+TEST(RecordManager, PurgeOldRecordsKeepsLatestPreCutoffConfigurationAndState) {
+  using Type = Record::Type;
+  RecordManager manager;
+  const auto add = [&manager](double timestamp, Type type) {
+    manager.createRecord(timestamp, type, 1, DataSource{});
+  };
+  add(1, Type::CONFIGURATION);
+  add(2, Type::STATE);
+  add(3, Type::DATA);
+  EXPECT_EQ(1, manager.purgeOldRecords(/*oldestTimestamp=*/6));
+  add(7, Type::CONFIGURATION);
+  add(8, Type::STATE);
+  add(9, Type::DATA);
+  add(10, Type::DATA);
+  add(11, Type::CONFIGURATION);
+  add(12, Type::STATE);
+  add(13, Type::DATA);
+  EXPECT_EQ(3, manager.purgeOldRecords(10));
+  list<Record*> retained;
+  manager.collectOldRecords(Record::kMaxTimestamp, retained);
+  vector<pair<double, Type>> actual;
+  for (auto* record : retained) {
+    actual.emplace_back(record->getTimestamp(), record->getRecordType());
+    record->recycle();
+  }
+  sort(actual.begin(), actual.end());
+  const vector<pair<double, Type>> expected{
+      {7, Type::CONFIGURATION},
+      {8, Type::STATE},
+      {10, Type::DATA},
+      {11, Type::CONFIGURATION},
+      {12, Type::STATE},
+      {13, Type::DATA}};
+  EXPECT_EQ(expected, actual);
 }
 
 TEST(RecordManager, Recycle) {

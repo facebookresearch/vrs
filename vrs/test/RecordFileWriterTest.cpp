@@ -20,15 +20,20 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <string>
+#include <tuple>
 #include <vector>
 
 #include <thread_safety_analysis/Attributes.h>
 #include <thread_safety_analysis/ConditionVariable.h>
 #include <thread_safety_analysis/Mutex.h>
+#include <vrs/DataReference.h>
 #include <vrs/DataSource.h>
 #include <vrs/DiskFile.h>
+#include <vrs/RecordFileReader.h>
 #include <vrs/RecordFileWriter.h>
 #include <vrs/Recordable.h>
+#include <vrs/StreamPlayer.h>
 #include <vrs/os/Utils.h>
 
 #include <vrs/test/helpers/VRSTestsHelpers.h>
@@ -127,3 +132,101 @@ TEST(RecordFileWriterTest, writesRecordsRequestedBeforeWriterThreadWaits) {
   EXPECT_EQ(writer.waitForFileClosed(), 0);
   os::remove(path);
 }
+
+namespace {
+
+using Type = Record::Type;
+using BufferedRecord = tuple<StreamId, double, Type, uint8_t>;
+
+class BufferedRecordable : public Recordable {
+ public:
+  BufferedRecordable() : Recordable(RecordableTypeId::UnitTest1) {}
+  void add(double timestamp, Type type, uint8_t payload) {
+    createRecord(timestamp, type, 1, DataSource(DataSourceChunk(payload)));
+  }
+  const Record* createConfigurationRecord() override {
+    return nullptr;
+  }
+  const Record* createStateRecord() override {
+    return nullptr;
+  }
+};
+
+class BufferedRecordPlayer : public StreamPlayer {
+ public:
+  bool processRecordHeader(const CurrentRecord& record, DataReference& outDataReference) override {
+    EXPECT_EQ(1, record.recordSize);
+    outDataReference = DataReference{payload_};
+    return record.recordSize == 1;
+  }
+  void processRecord(const CurrentRecord& record, uint32_t readSize) override {
+    EXPECT_EQ(1, readSize);
+    records.emplace_back(record.streamId, record.timestamp, record.recordType, payload_);
+  }
+
+  vector<BufferedRecord> records;
+
+ private:
+  uint8_t payload_{};
+};
+
+class BufferedWindowWriterTest : public testing::Test {
+ protected:
+  ~BufferedWindowWriterTest() override {
+    os::remove(path_);
+  }
+
+  void expectFileRecords(const vector<BufferedRecord>& expected) const {
+    BufferedRecordPlayer player;
+    RecordFileReader reader;
+    ASSERT_EQ(0, reader.openFile(path_));
+    for (StreamId stream : reader.getStreams()) {
+      reader.setStreamPlayer(stream, &player);
+    }
+    for (const auto& record : reader.getIndex()) {
+      ASSERT_EQ(0, reader.readRecord(record));
+    }
+    EXPECT_EQ(expected, player.records);
+  }
+
+  TemporaryRecordableInstanceIdsResetter instanceIdsResetter_;
+  const string path_ = os::getUniquePath(os::getTempFolder() + "vrs_buffered_window.vrs");
+};
+
+TEST_F(BufferedWindowWriterTest, WritesIndependentStreamBaselinesAndUpdatesInTimestampOrder) {
+  BufferedRecordable first;
+  BufferedRecordable second;
+  RecordFileWriter writer;
+  writer.addRecordable(&first);
+  writer.addRecordable(&second);
+  first.add(1, Type::CONFIGURATION, 11);
+  first.add(2, Type::STATE, 12);
+  first.add(4, Type::CONFIGURATION, 13);
+  second.add(5, Type::STATE, 21);
+  second.add(6, Type::CONFIGURATION, 22);
+  first.add(7, Type::STATE, 14);
+  second.add(9, Type::DATA, 23);
+  first.add(10, Type::DATA, 15);
+  second.add(11, Type::DATA, 24);
+  first.add(12, Type::CONFIGURATION, 16);
+  second.add(13, Type::STATE, 25);
+  first.add(14, Type::DATA, 17);
+  second.add(15, Type::DATA, 26);
+  writer.purgeOldRecords(10);
+  ASSERT_EQ(0, writer.writeToFile(path_));
+  const StreamId a = first.getStreamId();
+  const StreamId b = second.getStreamId();
+  expectFileRecords(
+      {{a, 4, Type::CONFIGURATION, 13},
+       {b, 5, Type::STATE, 21},
+       {b, 6, Type::CONFIGURATION, 22},
+       {a, 7, Type::STATE, 14},
+       {a, 10, Type::DATA, 15},
+       {b, 11, Type::DATA, 24},
+       {a, 12, Type::CONFIGURATION, 16},
+       {b, 13, Type::STATE, 25},
+       {a, 14, Type::DATA, 17},
+       {b, 15, Type::DATA, 26}});
+}
+
+} // namespace
