@@ -618,7 +618,7 @@ int RecordFileWriter::autoPurgeRecords(
     purgeThreadData_->maxTimestampProvider = maxTimestampProvider;
     purgeThreadData_->autoPurgeDelay = delay;
     purgeThreadData_->purgeEventChannel.dispatchEvent();
-  } else {
+  } else if (delay > 0) {
     purgeThreadData_ = new PurgeThreadData(
         maxTimestampProvider,
         delay,
