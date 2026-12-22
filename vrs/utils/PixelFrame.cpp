@@ -323,6 +323,13 @@ bool PixelFrame::readRawFrame(
     RecordReader* reader,
     const ImageContentBlockSpec& inputImageSpec,
     bool preserveStride) {
+  if (!inputImageSpec.hasValidStrides()) {
+    THROTTLED_LOGE(
+        reader->getRef(),
+        "Image {} has a stride too small for its width. Recording bug?",
+        inputImageSpec.asString());
+    return false;
+  }
   if (inputImageSpec.getBlockSize() > reader->getUnreadBytes()) {
     THROTTLED_LOGE(
         reader->getRef(),

@@ -64,6 +64,19 @@ class VideoFrameHandler {
       RecordReader* reader,
       const ContentBlock& contentBlock);
 
+  /// Largest decoded frame, in bytes, that tryToDecodeFrame() will allocate or decode into.
+  static constexpr size_t kMaxDecodedFrameSize = size_t{1} << 30;
+
+  /// Tell if tryToDecodeFrame() accepts frames with this spec: its raw size must be known and at
+  /// most maxFrameSize bytes, and its strides must hold full lines of pixels.
+  /// Frames it rejects make isMissingFrames() false: reading earlier frames can't fix them.
+  /// @param spec: the spec of the decoded frame.
+  /// @param maxFrameSize: the largest decoded frame size accepted, in bytes.
+  /// @return True if a decoder may write a frame with this spec in a buffer of its raw size.
+  static bool canDecodeFrame(
+      const ImageContentBlockSpec& spec,
+      size_t maxFrameSize = kMaxDecodedFrameSize);
+
   /// After an attempt to decode a frame was made, tell if frames must be read to build up.
   /// @return False if there is no need to decode previous frames, including when decoding is
   /// unavailable or the current keyframe group was abandoned after a repeated decode failure.

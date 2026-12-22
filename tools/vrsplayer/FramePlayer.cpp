@@ -87,9 +87,8 @@ bool FramePlayer::onImageRead(
       iframesOnly_.store(false, memory_order_relaxed);
     }
     if (firstImage_ || !iframesOnly_.load(memory_order_relaxed)) {
-      PixelFrame::init(frame, contentBlock.image());
       unique_lock<mutex> lock(videoDecodingMutex_);
-      frameValid = (tryToDecodeFrame(*frame, record, contentBlock) == 0);
+      frameValid = (tryToDecodeFrame(PixelFrame::make(frame), record, contentBlock) == 0);
     } else {
       frameValid = PixelFrame::readDiskImageData(frame, record.reader, contentBlock);
     }

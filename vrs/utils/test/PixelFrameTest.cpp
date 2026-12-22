@@ -38,8 +38,11 @@
 #include <vrs/TagConventions.h>
 #include <vrs/os/Utils.h>
 #include <vrs/test/helpers/VRSTestsHelpers.h>
+#include <vrs/utils/BufferRecordReader.hpp>
+#include <vrs/utils/DecoderFactory.h>
 #include <vrs/utils/PixelFrame.h>
 #include <vrs/utils/PixelFrameOptions.h>
+#include <vrs/utils/VideoFrameHandler.h>
 
 #include <vrs/utils/PixelConversions.h>
 
@@ -1563,4 +1566,45 @@ TEST(PixelConversionsTest, normalizeRGBXfloatToRGB8_rgba32f) {
   EXPECT_EQ(dst[3], 255);
   EXPECT_EQ(dst[4], 255);
   EXPECT_EQ(dst[5], 255);
+}
+
+TEST_F(PixelFrameTest, videoFrameWithTooSmallStrideIsNotDecoded) {
+  const ImageContentBlockSpec spec(
+      ImageFormat::VIDEO, PixelFormat::RGB8, 1920, 1080, 1, 0, "unregistered_test_codec");
+  const vector<uint8_t> encodedFrame(16);
+  BufferReader reader;
+  VideoFrameHandler handler;
+  PixelFrame frame;
+  frame.init(PixelFormat::GREY8, 4, 4);
+  EXPECT_EQ(
+      handler.tryToDecodeFrame(
+          frame, reader.init(encodedFrame), ContentBlock(spec, encodedFrame.size())),
+      domainError(DecodeStatus::UnexpectedImageDimensions));
+  EXPECT_FALSE(handler.isMissingFrames());
+  // the frame was rejected before the output frame was resized for it
+  EXPECT_EQ(frame.getWidth(), 4);
+  EXPECT_EQ(frame.size(), 16);
+}
+
+TEST_F(PixelFrameTest, videoFrameSizeLimit) {
+  const ImageContentBlockSpec grey8(PixelFormat::GREY8, 64, 64);
+  EXPECT_TRUE(VideoFrameHandler::canDecodeFrame(grey8, 64 * 64));
+  EXPECT_FALSE(VideoFrameHandler::canDecodeFrame(grey8, 64 * 64 - 1));
+  EXPECT_FALSE(
+      VideoFrameHandler::canDecodeFrame(ImageContentBlockSpec("raw/64x64/pixel=grey8/stride=63")));
+  EXPECT_FALSE(
+      VideoFrameHandler::canDecodeFrame(ImageContentBlockSpec(PixelFormat::UNDEFINED, 64, 64)));
+  EXPECT_TRUE(
+      VideoFrameHandler::canDecodeFrame(ImageContentBlockSpec(PixelFormat::RGBA8, 16384, 16384)));
+  EXPECT_FALSE(
+      VideoFrameHandler::canDecodeFrame(ImageContentBlockSpec(PixelFormat::GREY8, 32768, 32769)));
+}
+
+TEST_F(PixelFrameTest, rawFrameWithTooSmallStrideIsNotRead) {
+  const ImageContentBlockSpec spec("raw/1920x1080/pixel=rgb8/stride=1");
+  const vector<uint8_t> pixels(spec.getRawImageSize());
+  BufferReader reader;
+  PixelFrame frame;
+  EXPECT_FALSE(frame.readRawFrame(reader.init(pixels), spec, true));
+  EXPECT_FALSE(frame.readRawFrame(reader.init(pixels), spec, false));
 }

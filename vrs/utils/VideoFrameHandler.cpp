@@ -43,6 +43,13 @@ int VideoFrameHandler::tryToDecodeFrame(
     }
     skipCurrentKeyFrameGroup_ = false;
   }
+  if (!canDecodeFrame(spec)) {
+    XR_LOGE("Can't decode a video frame with invalid dimensions or strides: {}", spec.asString());
+    // Decoding earlier frames can't fix this frame's metadata, nor the frames that depend on it.
+    lastDecodeStatus_ = domainError(DecodeStatus::UnexpectedImageDimensions);
+    skipCurrentKeyFrameGroup(lastDecodeStatus_);
+    return lastDecodeStatus_;
+  }
   videoGoodState_ = requestedKeyFrameIndex_ == 0 ||
       (requestedKeyFrameTimestamp_ == decodedKeyFrameTimestamp_ &&
        requestedKeyFrameIndex_ == decodedKeyFrameIndex_ + 1);
@@ -99,8 +106,18 @@ int VideoFrameHandler::tryToDecodeFrame(
     PixelFrame& outFrame,
     RecordReader* reader,
     const ContentBlock& contentBlock) {
+  if (!canDecodeFrame(contentBlock.image())) {
+    // reject the frame before allocating anything for it
+    return tryToDecodeFrame(nullptr, reader, contentBlock);
+  }
   outFrame.init(contentBlock.image());
   return tryToDecodeFrame(outFrame.getBuffer().data(), reader, contentBlock);
+}
+
+bool VideoFrameHandler::canDecodeFrame(const ImageContentBlockSpec& spec, size_t maxFrameSize) {
+  const size_t frameSize = spec.getRawImageSize();
+  return frameSize != ContentBlock::kSizeUnknown && frameSize <= maxFrameSize &&
+      spec.hasValidStrides();
 }
 
 int VideoFrameHandler::readMissingFrames(

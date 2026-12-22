@@ -367,6 +367,12 @@ class VRS_API ImageContentBlockSpec {
   /// Verify that stride and stride2 values are reasonable.
   /// @return True if everything is ok, otherwise, log a warning and return false.
   bool sanityCheckStrides() const;
+  /// Tell if every plane's stride is large enough for a full line of pixels, like
+  /// sanityCheckStrides(), but without logging.
+  /// getRawImageSize() doesn't check strides, so it still gives the size of the image data in a
+  /// record. Check this too before decoding or converting pixels in a buffer of that size.
+  /// @return True if every stride is large enough.
+  bool hasValidStrides() const;
 
  private:
   ImageFormat imageFormat_{ImageFormat::UNDEFINED};

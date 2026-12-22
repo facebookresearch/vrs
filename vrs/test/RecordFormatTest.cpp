@@ -547,6 +547,41 @@ TEST_F(RecordFormatTest, testBadStride) {
   EXPECT_FALSE(rgb8.sanityCheckStrides());
   ImageContentBlockSpec yuv_420_nv12("raw/640x480/pixel=yuv_420_nv12/stride=660/stride_2=639");
   EXPECT_FALSE(yuv_420_nv12.sanityCheckStrides());
+  EXPECT_FALSE(yuv_i420_split.hasValidStrides());
+  EXPECT_FALSE(rgb8.hasValidStrides());
+  EXPECT_FALSE(yuv_420_nv12.hasValidStrides());
+}
+
+TEST_F(RecordFormatTest, stridesTooSmallForTheImageAreInvalid) {
+  // The raw size still uses the declared strides, so records holding such images stay readable.
+  const ImageContentBlockSpec rgb8("raw/1920x1080/pixel=rgb8/stride=1");
+  EXPECT_EQ(rgb8.getRawImageSize(), 1080);
+  EXPECT_FALSE(rgb8.hasValidStrides());
+  const ImageContentBlockSpec nv12("raw/640x480/pixel=yuv_420_nv12/stride=660/stride_2=639");
+  EXPECT_EQ(nv12.getRawImageSize(), 660 * 480 + 639 * 240);
+  EXPECT_FALSE(nv12.hasValidStrides());
+  const ImageContentBlockSpec grey10packed("raw/80x64/pixel=grey10packed/stride=99");
+  EXPECT_EQ(grey10packed.getRawImageSize(), 99 * 64);
+  EXPECT_FALSE(grey10packed.hasValidStrides());
+  const ImageContentBlockSpec grey8("raw/640x480/pixel=grey8/stride=700");
+  EXPECT_EQ(grey8.getRawImageSize(), 700 * 480);
+  EXPECT_TRUE(grey8.hasValidStrides());
+  EXPECT_TRUE(ImageContentBlockSpec("raw/642x480/pixel=yuv_i420_split").hasValidStrides());
+}
+
+TEST_F(RecordFormatTest, rawImageSizeDoesNotWrapAround) {
+  ImageContentBlockSpec wrapsIn32Bits("raw/640x16/pixel=grey8/stride=268435457");
+  const uint64_t expectedSize = uint64_t{268435457} * 16;
+  if (expectedSize < numeric_limits<size_t>::max()) {
+    EXPECT_EQ(wrapsIn32Bits.getRawImageSize(), expectedSize);
+  } else {
+    EXPECT_EQ(wrapsIn32Bits.getRawImageSize(), ContentBlock::kSizeUnknown);
+  }
+  ImageContentBlockSpec wrapsIn64Bits(
+      "raw/4294967295x4294967295/pixel=yuv_i420_split/stride=4294967295/stride_2=4294967295");
+  EXPECT_EQ(wrapsIn64Bits.getRawImageSize(), ContentBlock::kSizeUnknown);
+  ImageContentBlockSpec defaultStrideWraps("raw/1073741825x1/pixel=rgba8");
+  EXPECT_EQ(defaultStrideWraps.getRawImageSize(), ContentBlock::kSizeUnknown);
 }
 
 TEST_F(RecordFormatTest, testOperators) {

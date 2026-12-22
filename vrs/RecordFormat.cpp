@@ -18,9 +18,11 @@
 
 #include <cassert>
 
+#include <algorithm>
 #include <array>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -562,6 +564,66 @@ size_t ImageContentBlockSpec::getBytesPerPixel(PixelFormat pixel) {
   return ContentBlock::kSizeUnknown; // required by some compilers
 }
 
+namespace {
+
+// nullopt when the pixel format has no default stride.
+optional<uint64_t> computeDefaultStride(PixelFormat pixelFormat, uint64_t width) {
+  const size_t bytesPerPixel = ImageContentBlockSpec::getBytesPerPixel(pixelFormat);
+  if (bytesPerPixel != ContentBlock::kSizeUnknown) {
+    return width * bytesPerPixel;
+  }
+  switch (pixelFormat) {
+    case PixelFormat::YUV_I420_SPLIT:
+    case PixelFormat::YUV_420_NV21:
+    case PixelFormat::YUV_420_NV12:
+      return width;
+    case PixelFormat::RAW10:
+    case PixelFormat::RAW10_BAYER_RGGB:
+    case PixelFormat::RAW10_BAYER_BGGR:
+    case PixelFormat::GREY10PACKED:
+      // groups of 4 pixels use 5 bytes, sharing the 5th for their last two bits
+      return (width + 3) / 4 * 5;
+    case PixelFormat::YUY2:
+      // groups of 2 pixels store their data in 4 bytes
+      return (width + 1) / 2 * 4;
+    case PixelFormat::UNDEFINED:
+      return 0;
+    default:;
+  }
+  return nullopt;
+}
+
+uint64_t computeDefaultStride2(PixelFormat pixelFormat, uint64_t width) {
+  switch (pixelFormat) {
+    case PixelFormat::YUV_I420_SPLIT:
+      // second and third planes use one byte per 2-2 squares: half the width, half the height
+      return (width + 1) / 2;
+    case PixelFormat::YUV_420_NV21:
+    case PixelFormat::YUV_420_NV12:
+      // one pair U+V for each 2x2 block of pixels
+      return width + (width % 2);
+    default:
+      return 0;
+  }
+}
+
+// 0 when the stride doesn't fit in 32 bits
+uint32_t toStride(uint64_t stride) {
+  return stride <= numeric_limits<uint32_t>::max() ? static_cast<uint32_t>(stride) : 0;
+}
+
+uint64_t getMinimumPlaneStride(PixelFormat pixelFormat, uint64_t width, uint32_t planeIndex) {
+  return planeIndex == 0 ? computeDefaultStride(pixelFormat, width).value_or(0)
+                         : computeDefaultStride2(pixelFormat, width);
+}
+
+// All the planes after the first share stride2, so checking the first two planes covers them all.
+uint32_t getPlanesWithDistinctStrides(uint32_t planeCount) {
+  return min<uint32_t>(planeCount, 2);
+}
+
+} // namespace
+
 uint32_t ImageContentBlockSpec::getPlaneCount(PixelFormat pixelFormat) {
   switch (pixelFormat) {
     case PixelFormat::YUV_I420_SPLIT:
@@ -576,15 +638,26 @@ uint32_t ImageContentBlockSpec::getPlaneCount(PixelFormat pixelFormat) {
 
 bool ImageContentBlockSpec::sanityCheckStrides() const {
   bool allGood = true;
-  if (stride_ > 0 && stride_ < getDefaultStride()) {
-    XR_LOGE("Invalid stride for {}. Minimum stride: {}.", asString(), getDefaultStride());
-    allGood = false;
-  }
-  if (stride2_ > 0 && stride2_ < getDefaultStride2()) {
-    XR_LOGE("Invalid stride2 for {}. Minimum stride2: {}.", asString(), getDefaultStride2());
-    allGood = false;
+  const uint32_t planeCount = getPlanesWithDistinctStrides(getPlaneCount());
+  for (uint32_t plane = 0; plane < planeCount; ++plane) {
+    const uint64_t minStride = getMinimumPlaneStride(pixelFormat_, width_, plane);
+    if (getPlaneStride(plane) < minStride) {
+      const char* strideName = plane == 0 ? "stride" : "stride2";
+      XR_LOGE("Invalid {} for {}. Minimum {}: {}.", strideName, asString(), strideName, minStride);
+      allGood = false;
+    }
   }
   return allGood;
+}
+
+bool ImageContentBlockSpec::hasValidStrides() const {
+  const uint32_t planeCount = getPlanesWithDistinctStrides(getPlaneCount());
+  for (uint32_t plane = 0; plane < planeCount; ++plane) {
+    if (getPlaneStride(plane) < getMinimumPlaneStride(pixelFormat_, width_, plane)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 uint32_t ImageContentBlockSpec::getPlaneStride(uint32_t planeIndex) const {
@@ -598,17 +671,7 @@ uint32_t ImageContentBlockSpec::getPlaneStride(uint32_t planeIndex) const {
 }
 
 uint32_t ImageContentBlockSpec::getDefaultStride2() const {
-  switch (pixelFormat_) {
-    case PixelFormat::YUV_I420_SPLIT:
-      // second and third planes use one byte per 2-2 squares: half the width, half the height
-      return (getWidth() + 1) / 2;
-    case PixelFormat::YUV_420_NV21:
-    case PixelFormat::YUV_420_NV12:
-      // one pair U+V for each 2x2 block of pixels
-      return getWidth() + (getWidth() % 2);
-    default:
-      return 0;
-  }
+  return toStride(computeDefaultStride2(pixelFormat_, getWidth()));
 }
 
 uint32_t ImageContentBlockSpec::getPlaneHeight(uint32_t planeIndex) const {
@@ -621,10 +684,10 @@ uint32_t ImageContentBlockSpec::getPlaneHeight(uint32_t planeIndex) const {
   switch (pixelFormat_) {
     case PixelFormat::YUV_I420_SPLIT:
       // second and third planes use one byte per 2-2 squares: half the width, half the height
-      return (getHeight() + 1) / 2;
+      return getHeight() / 2 + getHeight() % 2;
     case PixelFormat::YUV_420_NV21:
     case PixelFormat::YUV_420_NV12:
-      return (getHeight() + 1) / 2;
+      return getHeight() / 2 + getHeight() % 2;
     default:
       return 0;
   }
@@ -635,17 +698,25 @@ size_t ImageContentBlockSpec::getBlockSize() const {
 }
 
 size_t ImageContentBlockSpec::getRawImageSize() const {
-  if (pixelFormat_ != PixelFormat::UNDEFINED && width_ > 0 && height_ > 0) {
-    size_t size = 0;
-    const uint32_t planeCount = getPlaneCount();
-    for (uint32_t plane = 0; plane < planeCount; ++plane) {
-      size += getPlaneStride(plane) * getPlaneHeight(plane);
-    }
-    if (size > 0) {
-      return size;
-    }
+  if (pixelFormat_ == PixelFormat::UNDEFINED || width_ == 0 || height_ == 0) {
+    return ContentBlock::kSizeUnknown;
   }
-  return ContentBlock::kSizeUnknown;
+  // kSizeUnknown is reserved, and size_t may be 32 bits
+  const uint64_t maxSize = numeric_limits<size_t>::max() - 1;
+  uint64_t size = 0;
+  const uint32_t planeCount = getPlaneCount();
+  for (uint32_t plane = 0; plane < planeCount; ++plane) {
+    const uint32_t stride = getPlaneStride(plane);
+    if (stride == 0) {
+      return ContentBlock::kSizeUnknown;
+    }
+    const uint64_t planeSize = uint64_t{stride} * getPlaneHeight(plane);
+    if (planeSize > maxSize - size) {
+      return ContentBlock::kSizeUnknown;
+    }
+    size += planeSize;
+  }
+  return static_cast<size_t>(size);
 }
 
 string ImageContentBlockSpec::getPixelFormatAsString() const {
@@ -662,37 +733,13 @@ uint32_t ImageContentBlockSpec::getStride() const {
 }
 
 uint32_t ImageContentBlockSpec::getDefaultStride() const {
-  // Try to compute the stride using the bytes per pixel.
-  size_t bytesPerPixel = getBytesPerPixel();
-  if (bytesPerPixel != ContentBlock::kSizeUnknown) {
-    return getWidth() * static_cast<uint32_t>(bytesPerPixel);
+  const optional<uint64_t> stride = computeDefaultStride(pixelFormat_, getWidth());
+  if (!stride) {
+    // Every pixel format must compute a default stride when none is explicitly provided
+    XR_LOGE("The pixel format {} isn't properly implemented.", toString(pixelFormat_));
+    return 0;
   }
-  switch (pixelFormat_) {
-    case PixelFormat::YUV_I420_SPLIT:
-    case PixelFormat::YUV_420_NV21:
-    case PixelFormat::YUV_420_NV12:
-      return getWidth();
-    case PixelFormat::RAW10:
-    case PixelFormat::RAW10_BAYER_RGGB:
-    case PixelFormat::RAW10_BAYER_BGGR:
-    case PixelFormat::GREY10PACKED: {
-      // groups of 4 pixels use 5 bytes, sharing the 5th for their last two bits
-      uint32_t fourPixelsGroupCount = (getWidth() + 3) / 4;
-      return fourPixelsGroupCount * 5;
-    }
-    case PixelFormat::YUY2: {
-      // groups of 2 pixels store their data in 4 bytes
-      uint32_t twoPixelsGroupCount = (getWidth() + 1) / 2;
-      return twoPixelsGroupCount * 4;
-    }
-    case PixelFormat::UNDEFINED: {
-      return 0;
-    }
-    default:;
-  }
-  // Every pixel format must compute a default stride when none is explicitly provided
-  XR_LOGE("The pixel format {} isn't properly implemented.", toString(pixelFormat_));
-  return 0;
+  return toStride(*stride);
 }
 
 AudioContentBlockSpec::AudioContentBlockSpec(AudioFormat audioFormat, uint8_t channelCount) {
