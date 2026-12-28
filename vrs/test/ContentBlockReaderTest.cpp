@@ -20,8 +20,13 @@
 
 #include <vrs/ContentBlockReader.h>
 #include <vrs/DataLayoutConventions.h>
+#include <vrs/DataPieces.h>
+#include <vrs/RecordFileReader.h>
+#include <vrs/RecordFileWriter.h>
 #include <vrs/RecordFormatStreamPlayer.h>
 #include <vrs/RecordReaders.h>
+#include <vrs/Recordable.h>
+#include <vrs/os/Utils.h>
 #include <vrs/utils/BufferRecordReader.hpp>
 
 using namespace vrs;
@@ -57,6 +62,102 @@ bool hasImageContentBlock(
     size_t blockSize = ContentBlock::kSizeUnknown) {
   ContentBlock cb = getImageContentBlock(layout, base, blockSize);
   return cb.getContentType() == ContentType::IMAGE;
+}
+
+constexpr uint32_t kConfigImageWidth = 4;
+constexpr uint32_t kConfigImageHeight = 2;
+
+// Data records hold an image/raw block whose spec is only in the configuration record's 2nd block.
+class ConfigImageSpecStream : public Recordable {
+  class Header : public AutoDataLayout {
+   public:
+    DataPieceValue<int32_t> counter{"counter"};
+    AutoDataLayoutEnd end;
+  };
+  class Spec : public AutoDataLayout {
+   public:
+    DataPieceValue<ImageSpecType> width{kImageWidth};
+    DataPieceValue<ImageSpecType> height{kImageHeight};
+    DataPieceEnum<PixelFormat, ImageSpecType> pixelFormat{kImagePixelFormat};
+    AutoDataLayoutEnd end;
+  };
+
+ public:
+  ConfigImageSpecStream() : Recordable(RecordableTypeId::ImageStream, "test/config_image_spec") {
+    addRecordFormat(
+        Record::Type::CONFIGURATION,
+        1,
+        header_.getContentBlock() + spec_.getContentBlock(),
+        {&header_, &spec_});
+    addRecordFormat(Record::Type::DATA, 1, ContentBlock(ImageFormat::RAW));
+  }
+  const Record* createConfigurationRecord() override {
+    spec_.width.set(kConfigImageWidth);
+    spec_.height.set(kConfigImageHeight);
+    spec_.pixelFormat.set(PixelFormat::GREY8);
+    return createRecord(0, Record::Type::CONFIGURATION, 1, DataSource(header_, spec_));
+  }
+  const Record* createStateRecord() override {
+    return createRecord(0, Record::Type::STATE, 0);
+  }
+  void createDataRecord(double timestamp) {
+    vector<uint8_t> pixels(kConfigImageWidth * kConfigImageHeight, 42);
+    createRecord(
+        timestamp,
+        Record::Type::DATA,
+        1,
+        DataSource(DataSourceChunk(pixels.data(), pixels.size())));
+  }
+
+ private:
+  Header header_;
+  Spec spec_;
+};
+
+class ConfigImageSpecPlayer : public RecordFormatStreamPlayer {
+ public:
+  explicit ConfigImageSpecPlayer(bool readWholeConfig) : readWholeConfig_{readWholeConfig} {}
+  bool onDataLayoutRead(const CurrentRecord& record, size_t, DataLayout&) override {
+    return readWholeConfig_ || record.recordType != Record::Type::CONFIGURATION;
+  }
+  bool onImageRead(const CurrentRecord& record, size_t, const ContentBlock& cb) override {
+    imageCount++;
+    EXPECT_EQ(
+        cb.image().asString(),
+        ImageContentBlockSpec(PixelFormat::GREY8, kConfigImageWidth, kConfigImageHeight)
+            .asString());
+    vector<uint8_t> pixels(cb.getBlockSize());
+    EXPECT_EQ(record.reader->read(pixels), 0);
+    return true;
+  }
+  bool onUnsupportedBlock(const CurrentRecord&, size_t, const ContentBlock&) override {
+    unsupportedCount++;
+    return false;
+  }
+  int imageCount = 0;
+  int unsupportedCount = 0;
+
+ private:
+  bool readWholeConfig_;
+};
+
+void readConfigImageSpecFile(const string& path, ConfigImageSpecPlayer& player) {
+  RecordFileReader reader;
+  ASSERT_EQ(reader.openFile(path), 0);
+  ASSERT_EQ(reader.getStreams().size(), 1);
+  StreamId id = *reader.getStreams().begin();
+  reader.setStreamPlayer(id, &player);
+  for (const auto& record : reader.getIndex()) {
+    ASSERT_EQ(reader.readRecord(record), 0);
+    if (record.recordType == Record::Type::CONFIGURATION) {
+      // Free the reserved slots past the readers built, so reading one is a heap overflow.
+      RecordFormatReader* configReader =
+          player.getLastRecordFormatReader(id, Record::Type::CONFIGURATION);
+      ASSERT_NE(configReader, nullptr);
+      configReader->contentReaders.shrink_to_fit();
+      ASSERT_EQ(configReader->contentReaders.capacity(), configReader->contentReaders.size());
+    }
+  }
 }
 
 } // namespace
@@ -279,4 +380,26 @@ TEST_F(ContentBlockReaderTest, legacySpecTest) {
   EXPECT_TRUE(isImageSpec({PixelFormat::DEPTH32F, 100, 100}, spec8, ImageFormat::RAW, 123));
   spec8.set(8, 100, 100);
   EXPECT_TRUE(isImageSpec({PixelFormat::SCALAR64F, 100, 100}, spec8, ImageFormat::RAW, 123));
+}
+
+TEST_F(ContentBlockReaderTest, imageSpecFromPartiallyReadConfiguration) {
+  string path = os::getUniquePath(os::getTempFolder() + "configImageSpec");
+  {
+    ConfigImageSpecStream stream;
+    RecordFileWriter writer;
+    writer.addRecordable(&stream);
+    ASSERT_EQ(writer.createFileAsync(path), 0);
+    stream.createDataRecord(1);
+    stream.createDataRecord(2);
+    ASSERT_EQ(writer.waitForFileClosed(), 0);
+  }
+  ConfigImageSpecPlayer partialConfigPlayer(false);
+  readConfigImageSpecFile(path, partialConfigPlayer);
+  EXPECT_EQ(partialConfigPlayer.imageCount, 0);
+  EXPECT_EQ(partialConfigPlayer.unsupportedCount, 2);
+  ConfigImageSpecPlayer wholeConfigPlayer(true);
+  readConfigImageSpecFile(path, wholeConfigPlayer);
+  EXPECT_EQ(wholeConfigPlayer.imageCount, 2);
+  EXPECT_EQ(wholeConfigPlayer.unsupportedCount, 0);
+  os::remove(path);
 }
